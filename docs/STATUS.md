@@ -5,8 +5,10 @@
 | Milestone | Status | Next checkpoint |
 | --- | --- | --- |
 | M0 | Complete and published as `95d6106` | Stable baseline on GitHub |
-| M1 | Saved-frame opening cutscene rehearsal passed on Windows | Try a file-based demo during the real opening scene and grade the saved frames |
-| M2 | Pending | Start after the M1 evaluation gate is met |
+| M1 | Translation workflow delivered | Expand real-game coverage as additional examples become available |
+| M2 | Profiles and reviewed reference library implemented and tested | Real public sources can be imported on user request |
+| M3 | Journal and evidence-linked events verified on Windows | Use the journal with further play sessions |
+| M4 | Standalone UI, settings, diagnostics and Windows ZIP verified | Expand real-game quality coverage with normal use |
 
 ## Project setup history
 
@@ -70,6 +72,80 @@
 - A native Windows rehearsal opened those four saved frames in one dedicated session, cropped the three with menu text, translated them, and reopened the four reviewed entries in order from an isolated SQLite journal. The source files were byte-identical afterward. Rehearsal click-to-ready times were 8.78 s for the first request and 1.66–1.84 s for the next three. The existing user-provided AION 2 opening caption was retested in another session with the game closed and returned readable Thai in 2.03 s. These are single-run timings.
 - `python -m unittest discover -s tests -v` passed 39 tests and `python -m compileall -q lorelens tests` passed. Added checks cover drag selection, cancel, full-frame restore, input bounds and image orientation. See [the saved-frame demo checklist](QA.md#opening-cutscene-rehearsal).
 
+### Real opening-cutscene frames
+
+- Four new user-supplied frames on 2026-12-06 covered a centered title, small subtitles near the bottom, background detail and a three-person movement instruction. Gemma 4 E2B matched the visible words on all four full frames and all four crops. The initial translations changed the casing of `AION Tower`, translated `Bulwark`, and transliterated the other three named terms. The last frame also lost the distinction between three areas and three parts.
+- The default AION 2 glossary now uses the spellings visible in the user-supplied frames for `AION Tower`, `Bulwark`, `Balaur`, `Luteros` and `Hithanya`. These entries are spelling and translation preferences. No story events from the screenshots were added to the seed facts. The Gemma 4 E2B text prompt now includes bounded examples for spatial wording when relevant, and the cache revision changed.
+- After the changes, a native Windows run imported and cropped all four frames, matched all four transcriptions and preserved all five glossary entries. It kept the physical boundary in the question and the three separate areas in the final instruction. Some Thai phrasing remains literal. The reviewed results reopened in order only in the isolated verification journal. AION 2 was closed before and after inference. Native click-to-ready times were 3.63 s for the first frame and 1.66–1.98 s for the other three. [Real-frame benchmark rows](benchmark.csv)
+- `python -m unittest discover -s tests -v` passed 41 tests and `python -m compileall -q lorelens tests` passed. The 30-case synthetic run through `python -m lorelens.benchmark` completed without API errors. The user's screenshots and production journal stayed outside the repository.
+
 ### M1 exit gate
 
-- The evaluation gate remains open with one distinct real AION 2 image available. The next pass needs representative quest, dialogue and unclear-text screenshots, with particular attention to recipients and item labels. M2 has not started.
+- Five distinct user-supplied opening frames are now available, including the frame from the first test. The opening sequence is verified. Development continued at the user's direction with synthetic fixtures and existing screenshots. Broader real quest, dialogue and unclear-text coverage remains open.
+
+## M2 profiles and source library
+
+- The desktop can add and switch game profiles, edit game-specific terms, and queue source notes. Reading a URL requires an explicit user action, public HTTP(S), permitted use and a robots policy check. Page text is previewed, and local Ollama can propose short drafts. Only manually approved introductory reference notes enter translation context through a game-scoped FTS5 search. Drafts and observed player progress remain separate.
+- Verified 47 automated tests and syntax compilation. Tests cover private addresses, DNS pinning, redirect and robots checks, visible HTML extraction, source provenance, approved-only retrieval and cache invalidation. A real local Gemma translation used the selected game's approved offline reference. Network behavior was tested with mocked responses.
+
+## M3 session journal
+
+- The Journal page reopens dialogue and story events by game and session. It supports correction, approval, deletion and JSON export. A story event links to reviewed dialogue from the same session. Edits to or deletion of that evidence return the event to draft. When session memory is enabled, only approved events are added to the translation context.
+- Verified 50 automated tests and syntax compilation at M3. The tests cover reopening SQLite, evidence scope, deleting linked dialogue, exporting evidence IDs and keeping draft or unrelated events out of the prompt. A later regression test verifies that a legacy SQLite writer can delete dialogue without leaving an approved event with missing evidence.
+- Verified the native Windows workflow in an isolated database. A synthetic image was translated using actual local `gemma4:e2b`, the reviewed dialogue was linked to an approved event, and the JSON export carried the correct evidence ID. The event was still available after reopening and was absent from the other game's journal.
+
+## M4 standalone Windows experience
+
+- Reworked the desktop into a two-column translation workspace and separate Library and Journal tabs. The new layout keeps the game, model, session and glossary visible and presents editable Thai and source text beside the screenshot. Settings stores startup preferences and checks the installed Ollama models.
+- Native tests moved the window between Windows displays reporting 100% and 125% scaling. The window fit within the destination display, and all three tabs remained accessible. The validation used an isolated journal and synthetic material. Live capture and overlays remain gated. FPS was not measured.
+- Added `requirements-lock.txt` and a Windows source archive builder. `python -m lorelens.package` produces `dist/LoreLens-portable.zip`. Verified ZIP integrity and opened the extracted app on Windows with the existing Python 3.12 environment. `python -m unittest discover -s tests -v` passed all 53 tests in the workspace and the extracted copy. `python -m compileall -q lorelens tests` passed. A clean dependency download and standalone EXE installation were outside this verification.
+
+### Remaining evaluation
+
+- Five real opening frames and synthetic cases support regression checks. Broader translation quality will be measured as additional game material becomes available. Production source imports are user-driven. The automated source tests use fixtures rather than reading arbitrary live sites.
+
+### Windows setup follow-up
+
+- Added `Setup-LoreLens.cmd` and `Open-LoreLens.cmd` to the source ZIP, a Thai quickstart and a check before downloading Python packages. The ZIP still requires system Python 3.12, Ollama and a user-installed model.
+- Verified from an extracted path with spaces on Windows. Launch before setup showed a setup instruction. A new Python 3.12 environment asked before downloading and still contained only pip after declining. With access to the existing pinned packages, setup completed without asking for a download. The launcher opened and closed the native app cleanly under isolated local storage. Its Thai translation panel returned a translation for the README dialogue using real local `gemma4:e2b`.
+- `python -m unittest discover -s tests -v` passed all 53 tests and `python -m compileall -q lorelens tests` passed. The extracted package also passed 53 tests. An approved dependency download, a bundled EXE, and installer upgrade/uninstall behavior are pending. See [the work after M4](ROADMAP.md#work-after-the-standalone-m4-baseline).
+
+### Pre-install review
+
+- Rechecked 53 automated tests, syntax compilation, `pip check`, and ZIP integrity for `LoreLens-Windows.zip`. Actual local `gemma4:e2b` translated a prohibition while preserving the instruction. The Windows desktop opened a synthetic legacy journal and retained its glossary and session boundaries. Copying the SQLite file after closing the app and opening the copy preserved the test journal, approved event, glossary and preferences.
+- A desktop check with a mocked `gemma4:e2b`-only Ollama model list reproduced Settings saving the unavailable `gemma3:4b` default after diagnostics. The code changes below address this finding.
+- The reviewed dependency lock included PDF and the 132 MB Windows x64 WebEngine wheel. The app uses Qt Core, Gui and Widgets. The reduced dependency set is verified below. [PyPI WebEngine release files](https://pypi.org/project/PySide6-WebEngine/6.12.1.140/#files)
+- The full SQLite journal, glossary, and preferences are outside the ZIP. Session JSON exports contain dialogue and events for one session. Document a full backup and recovery procedure, then verify clean install, upgrade and uninstall for the installer candidate with a standard Windows account. No dependencies or models were downloaded for this review.
+
+### Pre-install fixes verified
+
+- The desktop checks local Ollama tags when opening and limits the model menu to the supported tags it finds. It preserves an installed preference and selects an installed option if the old preference is missing. Settings can refresh the list after changes. The Gemma 4-only and no-supported-model cases use mocked tag lists in automation. Native Windows startup also detected both models actually installed on the development host.
+- Reduced the pinned packages to Pillow, PySide6 Essentials, and shiboken6. Installed all three into a fresh Python 3.12 environment from locally cached Windows wheels with `setup.ps1 -WheelDirectory <folder>`. `pip check` passed. No new package or model was downloaded. This verifies new Python environments on the existing Windows host.
+- **Settings → Back up all data** creates an SQLite snapshot of all local data. The documented restore command refuses to overwrite an existing database or its SQLite sidecar files. The native Windows run backed up the isolated app journal, rejected a restore over it without changing its hash, moved the old data folder aside, and restored the dialogue, linked approved event, approved source note, glossary and preferences.
+- `python -m unittest discover -s tests -v` passed 59 tests, including the same suite from the clean environment. `python -m compileall -q lorelens tests` passed. `Open-LoreLens.cmd` opened and closed the extracted app cleanly. Real local `gemma4:e2b` produced Thai for both a pasted prohibition and a synthetic Vision caption. The game and personal data were outside this test.
+- The verified source package is `dist/LoreLens-Windows-prerelease.zip`. The Windows `.exe` build and its lifecycle checks on a clean Windows account or VM remain open. The host has Windows packaging utilities but no selected application bundler or configured clean Windows test VM was found.
+
+### Saved-image workflow clarification
+
+- The desktop now labels the file picker **Open image file** and the action enabled after import **Crop image**. The empty preview and crop dialog identify the input as a saved file. This keeps the current workflow clear while live caption capture and overlay remain gated.
+- Verified the native Windows file import and crop dialog with a synthetic image. `python -m unittest discover -s tests -v` passed 59 tests, including the disabled crop control before import, and `python -m compileall -q lorelens tests` passed. This was a UI wording change. No new Ollama integration run was needed.
+
+### Play-and-read roadmap updated
+
+- Made reading Thai while playing the primary goal. The next implementation is a timed, standalone subtitle rehearsal using existing and synthetic frames, plus a simpler launch screen. The Windows installer can progress in parallel.
+- Reviewed the [Global operation policy](https://www.plaync.com/policy/operation/aion2global/en) and [NC's crash troubleshooting guide](https://help.plaync.com/faq/aion2global?faqNo=7248) on 2026-12-06. The user's region and specific permission for a live capture shortcut or overlay remain unverified. Automatic capture requires permission that covers that mode.
+- This update changed the plan only. Live functionality has not been implemented or tested. See [the revised plan and acceptance criteria](ROADMAP.md#work-after-the-standalone-m4-baseline).
+
+### Multi-game discovery
+
+- **Add game** finds titles from the Steam entries in the Windows uninstall registry and from Epic launcher manifests. The local list is read on demand and is not persisted as an inventory. The selected title reuses an existing profile or creates one with its own glossary, notes and journal. Other launchers and games without a recognized record can use **Add by name**. Steam registration can also include utilities. The scan excludes the known utilities encountered in this test.
+- Verified two Steam games and one Epic game on native Windows. In isolated application data, the picker selected an Epic title, translated pasted text with actual local `gemma4:e2b`, and saved history isolated from AION 2. Selecting AION 2 and the Epic title again reused their profiles. Manual entry worked with an empty list. No game was opened by LoreLens.
+- `python -m unittest discover -s tests -v` passed 62 tests and `python -m compileall -q lorelens tests` passed. Tests cover source deduplication, incomplete and invalid Epic manifests, and adding only the selected game. The source archive is `dist/LoreLens-Windows-multigame.zip`.
+
+### Subtitle rehearsal in the app
+
+- **ลองซับบนภาพ** opens a rehearsal window from the translation page. It plays the built-in synthetic frames or a user-selected ordered set of saved images and draws the Thai caption over the lower part of the image inside LoreLens. Two paces are available: wait for each caption to be read, or change scenes every 4 seconds. At most one request runs. A result that arrives after its scene changed is discarded and the newest frame is translated next. A blank frame clears the caption, and an error stops the sequence until **เริ่มใหม่** is pressed. The window does not capture the screen, register shortcuts or draw over other applications.
+- The end of each sequence now reports how many captions appeared in time, how many frames had no text, how many were missed or could not be opened, and the slowest caption time. These counts cover one run only.
+- Real local `gemma4:e2b` ran on the four built-in synthetic frames through the actual dialog with the offscreen Qt platform on 2026-12-06. In wait-for-reading mode, captions appeared 0.97–1.19 s after each frame once the model was warm. The cold first request took 11.2 s. With 4-second scene changes, all three captions appeared within 1.02 s, leaving about 3 s of reading time, and the blank frame showed nothing. With 0.3-second scene changes, faster than inference, no caption appeared and the summary reported all four frames as missed. No old caption appeared on a later frame in any of the three runs. These are single-run timings on the development host.
+- The user's own run of two AION 2 opening frames, shown in a screenshot, kept `Bulwark` in the Thai caption. Their image files were not available for this verification, so the real-frame timed rehearsal and the 30-segment set planned in the roadmap remain open.
+- `python -m unittest discover -s tests -v` passed 68 tests and `python -m compileall -q lorelens tests` passed. Rehearsal tests cover keeping only the latest frame, blank and error handling, closing during inference, missing files and the summary counts.

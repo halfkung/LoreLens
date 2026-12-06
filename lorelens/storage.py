@@ -1,7 +1,15 @@
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
+
+from .catalog import LibraryStore
+from .story import StoryStore
+
+
+def journal_path():
+    return Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'LoreLens' / 'journal.sqlite3'
 
 
 class Journal:
@@ -9,6 +17,7 @@ class Journal:
     def _connect(self):
         connection = sqlite3.connect(self.path)
         try:
+            connection.execute('PRAGMA foreign_keys=ON')
             with connection:
                 yield connection
         finally:
@@ -16,6 +25,8 @@ class Journal:
 
     def __init__(self, path):
         self.path = Path(path)
+        self.library = LibraryStore(self._connect)
+        self.story = StoryStore(self._connect)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.execute('BEGIN IMMEDIATE')
@@ -32,6 +43,18 @@ class Journal:
                                   ON journal(game, session, cache_key, id) WHERE cache_key IS NOT NULL''')
             connection.execute('''CREATE TABLE IF NOT EXISTS glossary(
                 game TEXT PRIMARY KEY, entries TEXT NOT NULL)''')
+            self.library.migrate(connection)
+            self.story.migrate(connection)
+            connection.execute('CREATE TABLE IF NOT EXISTS preferences(name TEXT PRIMARY KEY, value TEXT NOT NULL)')
+
+    def preferences(self):
+        with self._connect() as connection:
+            return dict(connection.execute('SELECT name, value FROM preferences'))
+
+    def save_preferences(self, values):
+        with self._connect() as connection:
+            connection.executemany('''INSERT INTO preferences(name, value) VALUES (?, ?)
+                ON CONFLICT(name) DO UPDATE SET value=excluded.value''', values.items())
 
     def add(self, game, session, source, translation, verified=False, *, cache_key=None):
         with self._connect() as connection:
@@ -54,6 +77,7 @@ class Journal:
 
     def clear(self, game, session):
         with self._connect() as connection:
+            connection.execute('DELETE FROM story_events WHERE game=? AND session=?', (game, session))
             connection.execute('DELETE FROM journal WHERE game=? AND session=?', (game, session))
 
     def glossary(self, game, defaults):

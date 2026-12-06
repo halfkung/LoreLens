@@ -77,11 +77,11 @@ class CropPreview(QGraphicsView):
 class CropDialog(QDialog):
     def __init__(self, parent, pixmap, image_size, previous_crop):
         super().__init__(parent)
-        self.setWindowTitle('Crop screenshot')
+        self.setWindowTitle('Crop imported image')
         self.resize(870, 560)
         self.crop = previous_crop
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel('Drag around the subtitles or dialogue you want to translate.'))
+        layout.addWidget(QLabel('Drag around the subtitles in this image.'))
         self.preview = CropPreview(pixmap, image_size, previous_crop, self)
         layout.addWidget(self.preview)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)

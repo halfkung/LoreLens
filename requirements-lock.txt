@@ -1,0 +1,4 @@
+# Windows Python 3.12 dependency snapshot verified in the development environment.
+Pillow==13.0.0
+PySide6_Essentials==6.12.1
+shiboken6==6.12.1

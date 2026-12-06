@@ -11,11 +11,14 @@ from unittest.mock import patch
 from PIL import Image
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QTableWidgetItem
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QFileDialog, QMessageBox, QTableWidgetItem
 
 from lorelens.app import GlossaryDialog, Window
-from lorelens.core import NO_TEXT, TranslationResult
+from lorelens.core import LocalClient, NO_TEXT, TranslationResult
 from lorelens.crop import CropDialog
+from lorelens.discovery import InstalledGame
+from lorelens.game_picker import GamePicker
+from lorelens.settings_panel import SettingsDialog
 
 
 class TestWindow(unittest.TestCase):
@@ -39,6 +42,54 @@ class TestWindow(unittest.TestCase):
         while self.window.worker is not None and time.monotonic() < deadline:
             QTest.qWait(10)
         self.assertIsNone(self.window.worker)
+
+    def test_startup_uses_installed_model_when_default_is_absent(self):
+        with patch.object(LocalClient, 'models', return_value=['gemma4:e2b', 'other:latest']):
+            self.window.check_local_models()
+            deadline = time.monotonic() + 5
+            while self.window.model_check is not None and time.monotonic() < deadline:
+                QTest.qWait(10)
+            self.assertIsNone(self.window.model_check)
+        self.assertEqual(self.window.model.currentText(), 'gemma4:e2b')
+        self.assertEqual(self.window.model.count(), 1)
+        self.assertTrue(self.window.go.isEnabled())
+
+    def test_settings_keeps_only_installed_models_after_check(self):
+        dialog = SettingsDialog(self.window.journal, self.window.profiles,
+                                {'game': 'aion2', 'model': 'gemma4:e2b', 'memory': '1'}, self.window)
+        dialog.show_models(['gemma3:4b', 'gemma4:e2b'])
+        self.assertEqual(dialog.model.currentText(), 'gemma4:e2b')
+        dialog.show_models(['gemma3:4b'])
+        self.assertEqual(dialog.model.currentText(), 'gemma3:4b')
+        dialog.show_models([])
+        dialog.update_save_button()
+        self.assertFalse(dialog.buttons.button(QDialogButtonBox.StandardButton.Save).isEnabled())
+        dialog.accept()
+        self.assertEqual(self.window.journal.preferences(), {})
+
+    def test_installed_game_picker_only_adds_the_selected_game_and_reuses_profiles(self):
+        titles = [InstalledGame('AION 2', 'Steam'), InstalledGame('Ember Roads', 'Epic')]
+        chosen_row = 1
+
+        def pick(dialog):
+            dialog.show()
+            self.assertEqual(dialog.games.count(), 2)
+            self.assertFalse(dialog.use_game.isEnabled())
+            dialog.games.setCurrentRow(chosen_row)
+            self.click(dialog.use_game)
+            return dialog.result()
+
+        with patch('lorelens.game_picker.find_installed_games', return_value=titles), patch.object(GamePicker, 'exec', pick):
+            self.click(self.window.add_game)
+            self.assertEqual(self.window.profile['name'], 'Ember Roads')
+            custom_game = self.window.profile['id']
+            chosen_row = 0
+            self.click(self.window.add_game)
+            self.assertEqual(self.window.profile['id'], 'aion2')
+            chosen_row = 1
+            self.click(self.window.add_game)
+            self.assertEqual(self.window.profile['id'], custom_game)
+        self.assertEqual(self.window.journal.library.games(), [(custom_game, 'Ember Roads')])
 
     def test_empty_input_warning(self):
         with patch.object(QMessageBox, 'warning') as warning:
@@ -66,6 +117,7 @@ class TestWindow(unittest.TestCase):
 
     def test_screenshot_crop_drag_cancel_and_restore_full_image(self):
         window = self.window
+        self.assertFalse(window.crop_image.isEnabled())
         screenshot = Path(self.directory) / 'cutscene.png'
         Image.new('RGB', (2400, 1200), 'white').save(screenshot)
         saved_bytes = screenshot.read_bytes()

@@ -42,6 +42,23 @@ For the desktop workflow, edit the game glossary, translate, and check that the 
 ## Opening cutscene rehearsal
 
 1. Test a locally saved frame while the game is closed. On the development PC, select the installed `gemma4:e2b` model. Translate one frame before the demo to verify the model is available and observe first-request latency.
-2. For a full-screen image with small subtitles or menu text, open **Crop screenshot** and drag around all of the caption and its speaker label. Apply the crop, then translate. A crop should affect only the displayed selection and inference input. Cancel should preserve the previous selection, and **Use full image** should restore the whole frame.
+2. Open a saved screenshot through **Open image file**. For a full-screen image with small subtitles or menu text, open **Crop image** and drag around all of the caption and its speaker label. Apply the crop, then translate. A crop should affect only the displayed selection and inference input. Cancel should preserve the previous selection, and **Use full image** should restore the whole frame.
 3. Translate several frames in capture order in one new session. Confirm a result from the previous request remains identifiable when opening another frame. Review and save selected results, then confirm their order in the local journal.
 4. For the first real cutscene run, set up a capture method permitted by the game before launching it. Save selected frames during the scene and then close the game. Import and review the saved frames in LoreLens in order. Keep the images in a separate folder outside the repository.
+
+## Library, Journal and Windows release checks
+
+1. Add a second game. Save a short introductory note as a draft and verify it stays out of translation context. Approve it, restart the app and verify it is retrieved only for that game. Exercise URL validation with mocked robots, redirects and private addresses before pointing the app at a permitted public source.
+2. Save reviewed dialogue and link it to an event, then approve the event. Export the session and confirm that the event points to the exported dialogue ID. Edit or delete the evidence and confirm the event returns to draft. Verify another game or session is unaffected.
+3. In Settings, select a startup game and model, check local Ollama and reopen the app. Move the window between Windows displays with different scaling and check that the three tabs and translation controls fit.
+4. Build with `python -m lorelens.package` and inspect the ZIP. Extract it to a new folder and test the documented launcher with Python 3.12 and the pinned dependencies. Keep the SQLite test journal isolated from personal data.
+
+### First-run setup checks
+
+1. Extract to a folder with spaces. Run `Open-LoreLens.cmd` before setup and check that it points to `Setup-LoreLens.cmd`.
+2. On a clean Python 3.12 environment, run `Setup-LoreLens.cmd` and decline the package prompt. Check that it reports what remains and performs no package download. Approve downloads only when authorized for the test machine.
+3. With the pinned packages available, run setup again and confirm it reports success without a download. Open the app through `Open-LoreLens.cmd` and check local Ollama in Settings. Paste the first-test dialogue from the README and verify readable Thai.
+4. For an offline clean install, extract a new ZIP and run `setup.ps1 -WheelDirectory <local wheels>` with the three pinned Windows x64 wheels. Run `pip check` and the automation suite from the new environment. Verify the UI and translation with an existing local Gemma model.
+5. Simulate Ollama listing only `gemma4:e2b` while the preference points to `gemma3:4b`. Startup and Settings should offer the installed model. If no supported tag is installed, Settings explains how to recover and refuses to save a missing model.
+6. In an isolated local data folder, create dialogue, an evidence-linked event, custom glossary, notes and startup preferences. Use **Settings → Back up all data**, close the app, and move the isolated data folder aside. Restore with `python -m lorelens.backup restore <backup>` and reopen to verify the whole database. A second restore over existing data must fail without changing it.
+7. Open **Add game** on Windows and inspect the Steam/Epic list. Confirm that the built-in AION 2 profile is reused, choosing a new game creates only that profile, and choosing it again reuses it. Check **Add by name** on an empty list.

@@ -98,6 +98,26 @@ class TestCore(unittest.TestCase):
         self.assertNotIn('Quest action examples', system['content'])
         self.assertEqual(json.loads(user['content'].partition('\n')[2])['current_text'], source)
         self.assertLessEqual(len((system['content'] + user['content']).encode('utf-8')), PROMPT_BYTES)
+
+    def test_spatial_examples_apply_to_matching_gemma4_requests(self):
+        profile = load_profile()
+        source = 'We will split into separate areas beyond the gate.'
+        messages = payload('gemma4:e2b', profile, text=source)['messages']
+        self.assertIn('Spatial examples', messages[0]['content'])
+        self.assertEqual(json.loads(messages[1]['content'].partition('\n')[2])['current_text'], source)
+        messages = payload('gemma4:e2b', profile, text='Divide the grain into three parts.')['messages']
+        self.assertNotIn('Spatial examples', messages[0]['content'])
+        messages = payload('gemma3:4b', profile, text=source)['messages']
+        self.assertNotIn('Spatial examples', messages[0]['content'])
+
+    def test_opening_caption_glossary_keeps_full_names_and_title(self):
+        source = 'Luteros and Hithanya saw Balaur past the Bulwark and the AION Tower.'
+        protected, markers = protect_glossary(source, load_profile()['glossary'])
+        self.assertEqual(protected, '[NAME_1] and [NAME_2] saw [NAME_3] past the [NAME_4] and the [NAME_5].')
+        self.assertEqual(list(markers.values()), [
+            ('Luteros', 'Luteros'), ('Hithanya', 'Hithanya'), ('Balaur', 'Balaur'),
+            ('Bulwark', 'Bulwark'), ('AION Tower', 'หอคอย AION'),
+        ])
     def test_cloud_rejected(self):
         with self.assertRaises(ValueError): payload('gemma3:4b-cloud',load_profile(),text='hi')
     def test_local_endpoint(self): self.assertEqual(BASE,'http://127.0.0.1:11434')

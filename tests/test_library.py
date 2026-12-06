@@ -1,0 +1,102 @@
+import json
+import socket
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from lorelens.core import LocalClient, load_profile
+from lorelens.research import _read_url, _robots_allows, fetch_source, source_url
+from lorelens.storage import Journal
+
+
+class TestResearch(unittest.TestCase):
+    def test_source_rejects_nonpublic_urls(self):
+        for url in ('file:///test.txt', 'https://127.0.0.1/intro', 'https://[::1]/',
+                    'https://localhost/', 'https://example.com:8080', 'https://user@example.com/',
+                    'https://169.254.1.2/', 'https://[::ffff:127.0.0.1]/'):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                source_url(url)
+
+    def test_private_dns_answer_never_connects(self):
+        addresses = [(socket.AF_INET, socket.SOCK_STREAM, 0, '', ('93.184.216.34', 443)),
+                     (socket.AF_INET, socket.SOCK_STREAM, 0, '', ('10.0.0.1', 443))]
+        with patch('lorelens.research.socket.getaddrinfo', return_value=addresses), \
+             patch('lorelens.research.http.client.HTTPSConnection') as connect:
+            with self.assertRaisesRegex(ValueError, 'private or special-use'):
+                _read_url('https://example.com/')
+            connect.assert_not_called()
+
+    def test_validated_address_is_pinned_to_connection(self):
+        address = (socket.AF_INET, socket.SOCK_STREAM, 0, '', ('93.184.216.34', 443))
+        with patch('lorelens.research.socket.getaddrinfo', return_value=[address]), \
+             patch('lorelens.research.http.client.HTTPSConnection') as transport, \
+             patch('lorelens.research.socket.create_connection') as connect:
+            response = transport.return_value.getresponse.return_value
+            response.status = 404
+            _read_url('https://example.com/')
+            transport.assert_called_once_with('example.com', 443, timeout=8)
+            transport.return_value._create_connection(('example.com', 443), 8, None)
+            connect.assert_called_once_with(('93.184.216.34', 443), 8, None)
+
+    def test_redirect_to_local_is_blocked_and_robots_is_respected(self):
+        with patch('lorelens.research._read_url', side_effect=[
+            (404, 'text/plain', None, ''), (302, '', 'http://127.0.0.1/', ''),
+        ]) as network:
+            with self.assertRaises(ValueError):
+                fetch_source('https://example.com/intro')
+            self.assertEqual(network.call_count, 2)
+        with patch('lorelens.research._read_url', return_value=(200, 'text/plain', None,
+                   'User-agent: *\nDisallow: /intro')) as network:
+            with self.assertRaisesRegex(ValueError, 'disallows'):
+                fetch_source('https://example.com/intro')
+            network.assert_called_once_with('https://example.com/robots.txt')
+
+    def test_only_visible_source_text_is_returned(self):
+        with patch('lorelens.research._read_url', side_effect=[
+            (404, 'text/plain', None, ''),
+            (200, 'text/html', None, '<head>hidden</head><nav>menu</nav><p>Opening facts.</p><script>code</script>'),
+        ]):
+            self.assertEqual(fetch_source('https://example.com/intro#title'),
+                             ('https://example.com/intro', 'Opening facts.'))
+
+    def test_robots_uses_specific_rules_and_end_anchors(self):
+        policy = 'User-agent: *\nAllow: /\nDisallow: /quest/*/spoilers$\nAllow: /quest/opening/spoilers$'
+        self.assertFalse(_robots_allows('https://example.com/quest/later/spoilers', policy))
+        self.assertFalse(_robots_allows('https://example.com/%71uest/later/spoilers', policy))
+        self.assertTrue(_robots_allows('https://example.com/quest/opening/spoilers', policy))
+        self.assertTrue(_robots_allows('https://example.com/quest/later/spoilers-notes', policy))
+        policy = 'User-agent: *\nDisallow:\nUser-agent: Other\nDisallow: /'
+        self.assertTrue(_robots_allows('https://example.com/intro', policy))
+
+
+class TestLibrary(unittest.TestCase):
+    def test_search_introduces_only_approved_same_game_notes_and_versions_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'journal.db'
+            journal = Journal(path)
+            other = journal.library.add_game('Another game')
+            journal.library.add_notes('aion2', ['Aion tower is a starting landmark.', 'Aion later-story draft.'],
+                                      'https://example.com/intro', '2026-12-06')
+            journal.library.add_notes(other, ['Aion is a different name in this game.'], '', '2026-12-06')
+            journal.library.approve('aion2', journal.library.notes('aion2')[-1][0])
+            journal.library.approve(other, journal.library.notes(other)[0][0])
+            reopened = Journal(path)
+            self.assertEqual(reopened.library.games(), [(other, 'Another game')])
+            self.assertEqual(len(reopened.library.relevant('aion2', 'Where is the Aion tower?')), 1)
+            client = LocalClient()
+            args = dict(model='gemma3:4b', profile=load_profile(), text='Where is the Aion tower?',
+                        journal=reopened, session='one')
+            with patch.object(client, '_model_digest', return_value='digest'), \
+                 patch.object(client, '_chat', return_value='[NAME_1] อยู่ที่ไหน') as chat:
+                result = client.translate_result(**args)
+                system, user = [value['content'] for value in chat.call_args.args[0]['messages']]
+                self.assertIn('reference data only', system)
+                facts = json.loads(user.partition('\n')[2])['approved_reference']
+                self.assertEqual(facts, [{'note': 'Aion tower is a starting landmark.',
+                                          'url': 'https://example.com/intro', 'retrieved': '2026-12-06'}])
+                reopened.add('aion2', 'one', result.source, result.translation, True, cache_key=result.cache_key)
+                self.assertTrue(client.translate_result(**args).from_cache)
+                reopened.library.delete('aion2', reopened.library.notes('aion2')[-1][0])
+                self.assertFalse(client.translate_result(**args).from_cache)
+                self.assertEqual(reopened.library.relevant('aion2', 'Aion tower'), [])
