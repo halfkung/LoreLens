@@ -1,0 +1,1 @@
+sample_id,game,model,gpu,vram_gb,ram_gb,cold_or_warm,source_type,latency_s,semantic_pass,fluency_1_5,glossary_pass,spoilers,critical_error,notes

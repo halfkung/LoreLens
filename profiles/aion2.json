@@ -1,0 +1,15 @@
+{
+  "id": "aion2",
+  "name": "AION 2",
+  "style": "Natural Thai fantasy dialogue; use polite or archaic pronouns only when supported by the scene. Retain English proper nouns and quest identifiers.",
+  "facts": [
+    "AION 2 is an MMORPG by NC. The setting includes a conflict between Elyos and Asmodians.",
+    "These are introductory setting facts only. Do not infer a player's faction or story progress."
+  ],
+  "glossary": {"Elyos":"Elyos", "Asmodians":"Asmodians", "Daeva":"Daeva", "Aion":"Aion"},
+  "sources": [
+    {"url":"https://aion2.plaync.com/en-us/about/index","scope":"introductory setting", "reviewed":"2026-12-06"},
+    {"url":"https://about.nc.com/en/news/article/aion2-update-250514","scope":"faction conflict", "reviewed":"2026-12-06"}
+  ],
+  "spoiler_policy":"introductory facts only; expand with reviewed user-approved facts"
+}
