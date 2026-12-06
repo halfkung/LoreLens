@@ -5,7 +5,7 @@ Personal Windows desktop project for AION 2. See [milestone status](docs/STATUS.
 - **แปลสด** (live, main feature): pick the subtitle area on screen once per game, press **เริ่มแปลสด**, then translate while playing with a hotkey (`Ctrl+Alt+T`) or turn on automatic mode (`Ctrl+Alt+A`) to translate whenever the subtitle changes. The Thai caption floats above the original subtitle in a separate click-through window; `Ctrl+Alt+H` hides it. The first start for each game shows the game's policy links and account risk and needs your confirmation. See **แปลสดระหว่างเล่น** below.
 - Import a user-saved PNG/JPEG/WebP screenshot or paste text. Translation uses local Ollama with the Gemma vision model.
 - **เลือกบริเวณซับ** once per game. LoreLens remembers the area as a fraction of the image and crops later screenshots of that game automatically, so menus and HUD text stay out of the request. **ใช้ภาพเต็ม** clears it.
-- **คลังข้อมูลเกม** lists recommended sources for the game plus URLs you add. Tick sources, confirm you may read them, and press **อ่านและสรุปที่เลือก**: the local model writes short world-lore notes with the source and date. Approve the notes you trust; approved relevant notes are retrieved locally for translation. **เสนอคำศัพท์จากโน้ต** suggests in-world names found word-for-word in the notes, and you choose which to add to the glossary.
+- **คลังข้อมูลเกม** lists recommended sources for the game plus URLs you add. Tick sources, confirm you may read them, and press **อ่านและสรุปที่เลือก**: the local model writes short world-lore notes with the source and date. Approve the notes you trust; approved relevant notes are retrieved locally for translation. **เสนอคำศัพท์จากโน้ต** suggests in-world names found word-for-word in the notes, and you choose which to add to the glossary. **ค้นหาข้อมูลเกมให้** looks the game up on English Wikipedia by its name (article pages only, as Wikipedia's robots.txt allows), adds the page to the game's sources and drafts notes from it; LoreLens offers this once when you add a new game. Reading uses no paid service: pages come from public sites and the summary runs on the local model. Drafts can still contain story spoilers, so approve only what you want used. Each game has its own sources, notes, glossary and settings inside the one local database.
 - If a new screenshot shows the same subtitle as the last one, the previous translation is shown again without calling the model.
 - **Add game** lists installed games from Steam and Epic on Windows. Select one to use its profile, or choose **Add by name** for games that the list did not find.
 - The last 3 successfully translated lines are sent as context so the model can tell who "he" or "her" refers to. They stay in memory only and are cleared by **เริ่มฉากใหม่**, switching games or closing the app. LoreLens does not save dialogue history or story progress; other game context comes from the glossary and approved notes in the game library.
@@ -30,6 +30,15 @@ Personal Windows desktop project for AION 2. See [milestone status](docs/STATUS.
    - `Ctrl+Alt+R` เลือกบริเวณซับใหม่โดยไม่ต้องสลับไปหน้าต่าง LoreLens
    กด **ตั้งปุ่มลัด** เพื่อเปลี่ยน ปุ่มลัดทำงานเฉพาะตอนเปิดแปลสด
 5. ปรับขนาดตัวอักษรหรือกด **ลากย้ายตำแหน่ง** เพื่อวางซับไทยที่อื่น อย่าวางหน้าต่าง LoreLens ทับบริเวณซับ
+
+### แถบลัดบนจอเกม
+
+ในหน้า **แปลสด** ขั้นที่ 4 เปิดเกมไว้แล้วกด **เลือกหน้าต่างเกม** ครั้งเดียว ต่อไปเมื่อเกมนั้นอยู่หน้าจอ LoreLens จะสลับไปที่เกมนั้นและแสดงแถบเล็กๆ จางๆ ด้านบนกลางจอ
+- **ลากแปล** ลากกรอบรอบซับหรือข้อความบนจอ แล้วแปลทันที แอปจำบริเวณนี้ไว้ใช้ต่อ และคืนโฟกัสให้เกม
+- **แปลซับ** แปลบริเวณที่จำไว้หนึ่งครั้ง · **อัตโนมัติ** แปลเมื่อซับเปลี่ยน
+- ลากที่ ⠿ เพื่อย้ายแถบ แอปจำตำแหน่งไว้ · กด × เพื่อปิด แถบจะขึ้นอีกเมื่อเปิดเกมรอบหน้า หรือกด **แสดงแถบ** ในการ์ด **ระหว่างเล่น** · ปิดทั้งหมดได้ที่ช่อง **แถบลัดบนจอเกม**
+
+กดปุ่มบนแถบแล้วเกมยังเป็นหน้าต่างที่ใช้งานอยู่ แถบไม่ติดในภาพที่แอปจับไปแปล ครั้งแรกของแต่ละเกมยังต้องยืนยันความเสี่ยง LoreLens จะเด้งขึ้นมาถามเฉพาะตอนนั้น การรู้ว่าเกมอยู่หน้าจอใช้แค่ชื่อไฟล์โปรแกรมของหน้าต่างที่อยู่หน้าสุด ไม่เปิดหรืออ่านอะไรในตัวเกม
 
 ### ถ้าเกมเข้าคัตซีนทันที
 

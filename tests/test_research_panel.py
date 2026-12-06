@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from lorelens.core import LocalClient, load_profile, lore_excerpts, split_excerpts, verified_terms
 from lorelens.library_panel import LibraryPanel, TermDialog
-from lorelens.research import _PageText
+from lorelens.research import _PageText, find_game_sources, looks_like_game_article, wikipedia_candidates
 from lorelens.storage import Journal
 
 
@@ -40,6 +40,36 @@ class TestResearchHelpers(unittest.TestCase):
         self.assertTrue(all('Atreia' in excerpt or 'Asmodians' in excerpt for excerpt in picked))
         unfiltered = lore_excerpts(text, len(release.encode()) + 5, 1, ('Aion',), '')
         self.assertIn('released on Steam', unfiltered[0])
+
+    def test_game_lookup_tries_article_titles_only_on_english_wikipedia(self):
+        self.assertEqual(wikipedia_candidates('Black Myth: Wukong'), [
+            'https://en.wikipedia.org/wiki/Black_Myth:_Wukong_(video_game)',
+            'https://en.wikipedia.org/wiki/Black_Myth:_Wukong'])
+        self.assertEqual(wikipedia_candidates('AION 2')[2:], [
+            'https://en.wikipedia.org/wiki/Aion_2_(video_game)', 'https://en.wikipedia.org/wiki/Aion_2'])
+        self.assertEqual(len(wikipedia_candidates('Final Fantasy XVI')), 2, 'roman numerals are kept')
+        self.assertEqual(wikipedia_candidates('  '), [])
+        self.assertTrue(all(url.startswith('https://en.wikipedia.org/wiki/')
+                            for url in wikipedia_candidates('a/../../w/api.php?x=1 #frag')))
+        self.assertNotIn('/w/api.php', ''.join(wikipedia_candidates('a/../../w/api.php')).replace('%2F', ''))
+
+    def test_game_lookup_skips_missing_unrelated_and_disambiguation_pages(self):
+        pages = {
+            'https://en.wikipedia.org/wiki/Mercury_(video_game)': ValueError('HTTP 404'),
+            'https://en.wikipedia.org/wiki/Mercury': 'Mercury may refer to: a planet, an element, a video game',
+            'https://en.wikipedia.org/wiki/Ember_Roads_(video_game)': 'Ember Roads is a 2026 video game set in Varn.',
+        }
+
+        def fetch(url):
+            page = pages.get(url, ValueError('HTTP 404'))
+            if isinstance(page, Exception):
+                raise page
+            return url, page
+        self.assertEqual(find_game_sources('Mercury', fetch=fetch), [])
+        self.assertEqual(find_game_sources('Ember Roads', fetch=fetch),
+                         [('https://en.wikipedia.org/wiki/Ember_Roads_(video_game)', pages[
+                             'https://en.wikipedia.org/wiki/Ember_Roads_(video_game)'])])
+        self.assertFalse(looks_like_game_article('Ember Roads is a river in Varn.'))
 
     def test_term_suggestions_must_appear_verbatim(self):
         notes = 'The Elyos live in Elysea. The Tower of Eternity stands at the center of Atreia.'
@@ -107,6 +137,30 @@ class TestResearchPanel(unittest.TestCase):
         self.assertIn('blocked by robots', self.panel.status.text())
         self.assertEqual(self.journal.library.relevant('aion2', 'Elyos Elysea'), [])
 
+    def test_discovery_needs_permission_keeps_the_page_as_a_source_and_drafts_notes(self):
+        self.panel.set_game('ember', 'Ember Roads', {})
+        found = [('https://en.wikipedia.org/wiki/Ember_Roads', 'Ember Roads is a video game set in Varn.')]
+        with patch('lorelens.library_panel.find_game_sources', return_value=found) as find:
+            self.panel.discover.click()
+            find.assert_not_called()
+        self.assertIn('ยืนยันสิทธิ์', self.panel.status.text())
+        self.panel.permission.setChecked(True)
+        with patch('lorelens.library_panel.find_game_sources', return_value=found) as find, \
+                patch.object(LocalClient, 'draft_source_notes', return_value=['Varn is the setting.']):
+            self.panel.discover.click()
+            self.wait()
+        find.assert_called_once_with('Ember Roads')
+        self.assertEqual(self.journal.game_sources('ember'), ['https://en.wikipedia.org/wiki/Ember_Roads'])
+        self.assertEqual([(note, approved) for _, note, _, _, approved in self.journal.library.notes('ember')],
+                         [('Varn is the setting.', 0)])
+        self.assertEqual(self.journal.library.notes('aion2'), [], 'notes stay with their game')
+        self.assertIn('ได้โน้ตร่าง 1 ข้อ', self.panel.status.text())
+        with patch('lorelens.library_panel.find_game_sources', return_value=[]):
+            self.panel.discover.click()
+            self.wait()
+        self.assertIn('ไม่พบหน้า Wikipedia', self.panel.status.text())
+        self.assertEqual(self.journal.game_sources('ember'), ['https://en.wikipedia.org/wiki/Ember_Roads'])
+
     def test_multiple_notes_are_approved_or_deleted_together(self):
         self.journal.library.add_notes('aion2', ['Elysea is bright.', 'Asmodae is dark.', 'Atreia is split.'],
                                        '', '2026-12-06')
@@ -121,6 +175,48 @@ class TestResearchPanel(unittest.TestCase):
         with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
             self.panel.delete_selected()
         self.assertEqual(self.journal.library.notes('aion2'), [])
+
+    def test_ticks_select_all_drafts_and_filter_drive_approval(self):
+        wiki = 'https://en.wikipedia.org/wiki/Aion_(video_game)'
+        self.journal.library.add_notes('aion2', ['Elysea is bright.', 'Asmodae is dark.'], wiki, '2026-12-06')
+        self.journal.library.add_notes('aion2', ['Atreia is split.'], '', '2026-12-07')
+        self.panel.refresh()
+        table = self.panel.table
+
+        def row(text):
+            return next(r for r in range(table.rowCount()) if table.item(r, 0).text() == text)
+
+        def approved():
+            return {note: flag for _, note, _, _, flag in self.journal.library.notes('aion2')}
+        bright, dark, split = row('Elysea is bright.'), row('Asmodae is dark.'), row('Atreia is split.')
+        self.assertEqual(table.columnCount(), 3)
+        self.assertEqual(table.item(bright, 1).text(), 'Aion (video game)')
+        self.assertEqual(table.item(split, 1).text(), 'เขียนเอง')
+        self.assertEqual(self.panel.picked.text(), 'เลือก 0 จาก 3')
+        table.item(dark, 0).setCheckState(Qt.CheckState.Checked)
+        self.assertEqual(self.panel.picked.text(), 'เลือก 1 จาก 3')
+        table.selectRow(bright)
+        self.panel.approve_selected()  # ticks win over the highlighted row
+        self.assertEqual(approved(), {'Elysea is bright.': 0, 'Asmodae is dark.': 1, 'Atreia is split.': 0})
+        bright, dark, split = row('Elysea is bright.'), row('Asmodae is dark.'), row('Atreia is split.')
+        self.panel.check_drafts()
+        self.assertEqual(self.panel.checked_rows(), sorted([bright, split]))
+        self.panel.show_filter.setCurrentIndex(2)  # approved only: hidden ticked drafts are dropped
+        self.assertEqual(self.panel.visible_rows(), [dark])
+        self.assertEqual(self.panel.checked_rows(), [])
+        self.panel.select_all.click()
+        self.assertEqual(self.panel.checked_rows(), [dark])
+        self.assertTrue(self.panel.select_all.isChecked())
+        self.panel.show_filter.setCurrentIndex(0)
+        self.panel.select_all.click()
+        self.assertEqual(self.panel.checked_rows(), [0, 1, 2])
+        self.panel.approve_selected()
+        self.assertEqual(set(approved().values()), {1})
+        table.setCurrentCell(row('Elysea is bright.'), 0)
+        self.panel.copy_selected()
+        self.assertEqual(self.panel.url.text(), wiki)
+        self.assertEqual(self.panel.draft_date, '2026-12-06')
+        self.assertEqual(self.panel.note.toPlainText(), 'Elysea is bright.')
 
     def test_suggested_terms_skip_known_entries_and_add_only_checked(self):
         self.journal.library.add_notes('aion2', ['The Elyos live in Elysea near Atreia.'], '', '2026-12-06')

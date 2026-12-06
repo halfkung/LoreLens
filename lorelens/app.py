@@ -13,12 +13,13 @@ from PySide6.QtWidgets import (
 from PIL import Image
 from .appearance import ScreenshotPreview, apply_theme, card, page_header, set_state
 from .core import (
-    Journal, LocalClient, MODELS, RecentLines, caption_fingerprint, load_profile, read_screenshot, render_screenshot,
+    DEFAULT_MODEL, Journal, LocalClient, RecentLines, caption_fingerprint, load_profile, read_screenshot, render_screenshot,
     same_caption,
 )
 from .crop import CropDialog
 from .game_picker import GamePicker
 from .library_panel import LibraryPanel
+from .game_watch import GameWatcher
 from .live_panel import LivePanel
 from .ollama_service import OllamaService
 from .rehearsal import RehearsalDialog
@@ -208,7 +209,7 @@ class Window(QWidget):
         self.model = QComboBox()
         self.model.setAccessibleName('โมเดลในเครื่อง')
         self.model.setToolTip('โมเดล Gemma ใน Ollama ที่ใช้แปลทุกหน้า')
-        set_model_choices(self.model, None, preferences.get('model', MODELS[0]))
+        set_model_choices(self.model, None, preferences.get('model', DEFAULT_MODEL))
         side.addWidget(self.model)
         self.model_state = QLabel('กำลังตรวจ Ollama…')
         self.model_state.setObjectName('pill')
@@ -224,6 +225,11 @@ class Window(QWidget):
 
         self.live_page = LivePanel(self.journal, self.model.currentText, self.current_glossary_profile, self)
         self.live_page.state.connect(self.show_live_state)
+        self.watcher = GameWatcher(self)
+        self.watcher.entered.connect(self.game_in_front)
+        self.watcher.left.connect(lambda: self.live_page.set_game_in_front(False))
+        self.watcher.closed.connect(self.live_page.game_closed)
+        self.live_page.executables_changed.connect(self.load_game_executables)
         self.add_page(self.live_page, 'แปลสด')
 
         self.rehearsal = QPushButton('ลองซับบนภาพ')
@@ -336,6 +342,8 @@ class Window(QWidget):
         QShortcut(QKeySequence('Ctrl+Return'), self.translator, activated=self.go.click)
         self.show_page(0)
         self.update_image_actions()
+        self.load_game_executables()
+        self.watcher.start()
         self.update_context_label()
         if journal_error is not None:
             self.glossary.setEnabled(False)
@@ -365,6 +373,23 @@ class Window(QWidget):
     def show_page(self, index):
         self.pages.setCurrentIndex(index)
         self.nav_buttons[index].setChecked(True)
+
+    def load_game_executables(self):
+        if self.journal is None:
+            return
+        try:
+            self.watcher.set_games(self.journal.game_executables())
+        except sqlite3.Error:
+            pass
+
+    def game_in_front(self, game):
+        """A known game came to the front: switch LoreLens to it unless live mode is busy with another game."""
+        if game != self.profile['id'] and not self.live_page.session.running:
+            index = self.game.findData(game)
+            if index >= 0:
+                self.game.setCurrentIndex(index)
+        if game == self.profile['id']:
+            self.live_page.set_game_in_front(True)
 
     def show_live_state(self, text, state):
         self.live_status.setText(text)
@@ -573,6 +598,21 @@ class Window(QWidget):
             return
         self.add_game_profile(identifier, name)
         self.game.setCurrentIndex(self.game.findData(identifier))
+        self.offer_research(name)
+
+    def offer_research(self, name):
+        """Ask once, right after a game is added, whether to look up its background. Nothing is read without a yes."""
+        answer = QMessageBox.question(
+            self, 'หาข้อมูลเกม',
+            f'ให้ LoreLens หาหน้า Wikipedia ของ {name} แล้วให้โมเดลในเครื่องสรุปข้อมูลพื้นฐานของโลกเกมเป็นโน้ตร่างไหม\n\n'
+            'อ่านเฉพาะหน้าสาธารณะ ไม่มีค่าใช้จ่าย โน้ตจะใช้ตอนแปลหลังจากคุณตรวจและกดอนุมัติแล้วเท่านั้น\n'
+            'กด Yes ถือว่าคุณยืนยันว่ามีสิทธิ์ใช้ข้อมูลสาธารณะจากแหล่งนั้น')
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.show_page(next(index for index in range(self.pages.count())
+                            if self.pages.widget(index).widget() is self.library_page))
+        self.library_page.permission.setChecked(True)
+        self.library_page.discover_sources()
 
     def select_game(self):
         identifier = self.game.currentData()
@@ -831,6 +871,7 @@ class Window(QWidget):
             QMessageBox.information(self, 'กำลังแปลอยู่', 'รอให้งานที่กำลังทำเสร็จก่อนปิดแอป')
             event.ignore()
         else:
+            self.watcher.stop()
             self.live_page.shutdown()
             # Stop only an Ollama that LoreLens started; that also ends a model load still in progress.
             self.ollama.stop()

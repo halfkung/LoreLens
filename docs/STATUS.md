@@ -275,3 +275,40 @@
 
 - The setup's dialogs clicked by hand (the dialog path is covered by mocked tests only), SmartScreen on another PC, and auto-start on a PC where the Ollama tray app is installed but quit (only `ollama serve` directly was tested).
 
+## 2026-12-07 game lookup for new games and default model (v0.8.0)
+
+### What changed
+
+- Default model is now `gemma4:e2b` when no model was saved, and the fallback when the saved one is not installed. Basis: the 2026-12-06 benchmark above (meaning 27/30 vs 23/30 for `gemma3:4b`, glossary spellings 9/9 vs 8/9, faster warm latency) and its later use in every live-mode and research check. A model saved in Settings still wins.
+- **ค้นหาข้อมูลเกมให้** on the library page, also offered once in a yes/no dialog after adding a new game. It tries `en.wikipedia.org/wiki/<name>_(video_game)` then `/wiki/<name>` (plus a capitalized variant for all-caps names such as AION), keeps the first page that mentions a video game and is not a disambiguation page, adds it to the game's sources and drafts notes. Wikipedia's robots.txt disallows `/w/` (the search API) for crawlers, so LoreLens does not search; it only reads article URLs. It still needs the permission tick (Yes in the dialog sets it) and stores drafts only.
+- Pages larger than 512 KB are now cut at 512 KB instead of rejected, so long game articles can be read; the opening of an article is the part that introduces the game.
+- The note-drafting prompt now names what counts as later plot (defeats and deaths, true identities, twists, endings, a protagonist origin revealed later) and skips art-style notes.
+
+### Measured
+
+- Lookup on 2026-12-07 found the article for AION 2, Elden Ring, Black Myth: Wukong, Genshin Impact, Final Fantasy XVI, Clair Obscur: Expedition 33 and Hollow Knight in 0.4–1.1 s each, and nothing for a made-up title.
+- Lookup plus drafting with real `gemma4:e2b`: Hollow Knight 2.6 s and AION 2 2.2 s, 9 draft notes each. After the prompt change the Hollow Knight drafts no longer said who is defeated, but one still revealed the protagonist's origin. Drafts therefore stay unapproved until the user reviews them.
+- Note review table (after the user's screenshot showed one-word-per-line notes and no way to tick many rows): every note has a checkbox, with **เลือกทั้งหมด**, **เลือกเฉพาะร่าง**, a show filter (all / drafts / approved) and a "selected X of Y" count. Approve, delete and term suggestions act on ticked rows, or on highlighted rows when nothing is ticked; rows hidden by the filter are never acted on. Columns are now note / source / status; the source shows the Wikipedia title or site name with the full URL and date in its tooltip, and the note column takes the remaining width. Item-view checkboxes use the same style as other checkboxes. Reviewed in an offscreen screenshot at 1165×810.
+- `python -m unittest discover -s tests -v` passed 126 tests; `python -m compileall -q lorelens tests packaging` passed.
+
+## 2026-12-07 quick bar over the game (v0.9.0)
+
+### What changed
+
+- Live page step 4 **ให้รู้จักหน้าต่างเกม** lists visible windows of other programs (title and exe) and stores the chosen exe name per game (`game_exe:<game>`). `GameWatcher` polls the foreground window every 1.2 s: when a known game is in front LoreLens switches to that game (unless live mode is running for another one) and shows the quick bar; when another program is in front the bar hides; LoreLens's own windows change nothing. Reading uses `GetForegroundWindow`, `GetWindowThreadProcessId` and a ToolHelp process snapshot only.
+- Quick bar: frameless, top-most, `WindowDoesNotAcceptFocus` (Windows sets `WS_EX_NOACTIVATE`), excluded from capture, 55% opacity until hovered. Buttons: **ลากแปล** (pick area with focus returned to the game, save it, start live mode if needed, translate), **แปลซับ**, **อัตโนมัติ**, **×** (hidden until the game's process exits or **แสดงแถบ** is pressed). Drag at ⠿ to move; the position is saved. If live mode cannot start, the reason shows on the bar for 5 s. The first-time consent still applies; LoreLens comes to the front only to ask it.
+- The Ctrl+Alt+R picker now also returns focus to the game.
+- The live page's in-game card holds the quick-bar switch, **แสดงแถบ** and **ตั้งปุ่มลัด**; the hotkey status line shows only when a shortcut fails. The page still fits 1160×780 (769 px).
+
+### Measured on Windows (stand-in game `charmap.exe`, isolated app data, real `gemma4:e2b`)
+
+- The picker listed "Character Map · charmap.exe". With it in front the watcher reported the game and the bar appeared top centre at 55% opacity, with `WS_EX_NOACTIVATE`, `WS_EX_TOPMOST` and display affinity 0x11.
+- A real mouse click on **อัตโนมัติ** started live mode in automatic mode while Character Map stayed the foreground window.
+- A real click on **ลากแปล** then a real mouse drag over the window's top row: the picker took focus, focus went back to Character Map after the drag, the area was saved and "Font : Arial Help" was shown as "ฟอนต์ : Arial ช่วยเหลือ" 0.52 s later.
+- **×** hid the bar; after the stand-in exited, the closed state reset.
+- `python -m unittest discover -s tests -v` passed 134 tests; `python -m compileall -q lorelens tests packaging` passed.
+
+### Not verified
+
+- AION 2 itself (its exe name, anti-cheat response to the foreground check, whether the bar shows over its borderless window) and exclusive fullscreen, where no top-most window can be shown.
+

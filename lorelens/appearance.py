@@ -180,6 +180,9 @@ def apply_theme(app):
         QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 5px; border: 1px solid #4b5f66;
                                 background: #0f171b; }}
         QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
+        QAbstractItemView::indicator {{ width: 16px; height: 16px; border-radius: 4px; border: 1px solid #5a6f76;
+                                        background: #0f171b; }}
+        QAbstractItemView::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
         QPushButton {{
             background: #1f2d34; border: 1px solid #354851; border-radius: 8px; color: #edf2f1;
             padding: 8px 14px; min-height: 18px;

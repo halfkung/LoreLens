@@ -123,9 +123,14 @@ class TestWindow(unittest.TestCase):
             self.click(dialog.use_game)
             return dialog.result()
 
-        with patch('lorelens.game_picker.find_installed_games', return_value=titles), patch.object(GamePicker, 'exec', pick):
+        with patch('lorelens.game_picker.find_installed_games', return_value=titles), patch.object(GamePicker, 'exec', pick), \
+                patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.No) as offer, \
+                patch.object(self.window.library_page, 'discover_sources') as discover:
             self.click(self.window.add_game)
             self.assertEqual(self.window.profile['name'], 'Ember Roads')
+            offer.assert_called_once()
+            discover.assert_not_called()
+            self.assertFalse(self.window.library_page.permission.isChecked())
             custom_game = self.window.profile['id']
             chosen_row = 0
             self.click(self.window.add_game)
@@ -133,7 +138,40 @@ class TestWindow(unittest.TestCase):
             chosen_row = 1
             self.click(self.window.add_game)
             self.assertEqual(self.window.profile['id'], custom_game)
+            offer.assert_called_once(), 'only a newly added game is offered research'
         self.assertEqual(self.window.journal.library.games(), [(custom_game, 'Ember Roads')])
+
+    def test_yes_to_research_opens_the_library_and_looks_the_game_up(self):
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes), \
+                patch.object(self.window.library_page, 'discover_sources') as discover:
+            self.window.offer_research('Ember Roads')
+        discover.assert_called_once()
+        self.assertIs(self.window.pages.currentWidget().widget(), self.window.library_page)
+        self.assertTrue(self.window.library_page.permission.isChecked())
+
+    def test_default_model_is_gemma4_e2b_when_installed(self):
+        from lorelens.settings_panel import set_model_choices
+        from PySide6.QtWidgets import QComboBox
+        combo = QComboBox()
+        set_model_choices(combo, ['gemma3:4b', 'gemma4:e2b'], None)
+        self.assertEqual(combo.currentText(), 'gemma4:e2b')
+        set_model_choices(combo, ['gemma3:4b', 'gemma4:e2b'], 'gemma3:4b')
+        self.assertEqual(combo.currentText(), 'gemma3:4b', 'a saved choice wins')
+        set_model_choices(combo, ['gemma3:4b'], None)
+        self.assertEqual(combo.currentText(), 'gemma3:4b')
+
+    def test_a_known_game_in_front_selects_it_and_shows_the_quick_bar(self):
+        window = self.window
+        other = window.journal.library.add_game('Ember Roads')
+        window.add_game_profile(other, 'Ember Roads')
+        window.journal.set_game_executable(other, 'ember.exe')
+        window.load_game_executables()
+        self.assertEqual(window.watcher.games, {'ember.exe': other})
+        window.watcher.entered.emit(other)
+        self.assertEqual(window.profile['id'], other)
+        self.assertTrue(window.live_page.quick.isVisible())
+        window.watcher.left.emit()
+        self.assertFalse(window.live_page.quick.isVisible())
 
     def test_empty_input_warning(self):
         with patch.object(QMessageBox, 'warning') as warning:

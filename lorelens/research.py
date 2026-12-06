@@ -115,8 +115,12 @@ def _read_url(url):
             body = bytearray()
             while chunk := response.read1(8192):
                 body.extend(chunk)
-                if time.monotonic() > deadline or len(body) > MAX_BODY:
-                    raise ValueError('หน้าเว็บใหญ่หรือช้าเกินไป')
+                if time.monotonic() > deadline:
+                    raise ValueError('หน้าเว็บช้าเกินไป')
+                if len(body) >= MAX_BODY:
+                    # Long articles: keep the opening part, which introduces the subject, and stop reading.
+                    del body[MAX_BODY:]
+                    break
             charset = response.headers.get_content_charset() or 'utf-8'
             try:
                 return response.status, media, None, body.decode(charset, errors='replace')
@@ -237,3 +241,43 @@ def fetch_source(url):
     except (OSError, http.client.HTTPException) as error:
         raise ValueError(f'อ่านแหล่งข้อมูลไม่สำเร็จ · {error}') from error
     raise ValueError('เว็บเปลี่ยนเส้นทางหลายครั้งเกินไป')
+
+
+def wikipedia_candidates(name):
+    """Article URLs to try for a game, most specific first. Wikipedia's robots.txt allows /wiki/ but not its
+    search API, so LoreLens looks up the article title directly instead of searching."""
+    words = name.split()
+    if not words:
+        return []
+    variants = [words]
+    # "AION 2" is titled "Aion 2". Roman numerals such as XVI stay as they are.
+    softened = [word.capitalize() if len(word) >= 4 and word.isalpha() and word.isupper()
+                and not set(word) <= set('IVXLCDM') else word for word in words]
+    if softened != words:
+        variants.append(softened)
+    urls = []
+    for variant in variants:
+        title = '_'.join(variant)
+        title = quote(title[0].upper() + title[1:], safe='():,-._~!\'')
+        urls += [f'https://en.wikipedia.org/wiki/{title}_(video_game)', f'https://en.wikipedia.org/wiki/{title}']
+    return urls
+
+
+def looks_like_game_article(text):
+    head = text[:4000].casefold()
+    return 'video game' in head and 'may refer to' not in head and 'may also refer to' not in head
+
+
+def find_game_sources(name, fetch=fetch_source):
+    """Find the game's Wikipedia article. Returns [(url, page text)]; pages that are missing, disallowed or not
+    about a video game are skipped. Runs only when the user asks for it."""
+    found = []
+    for url in wikipedia_candidates(name):
+        try:
+            origin, text = fetch(url)
+        except ValueError:
+            continue
+        if looks_like_game_article(text) and all(text[:2000] != seen[:2000] for _, seen in found):
+            found.append((origin, text))
+            break
+    return found

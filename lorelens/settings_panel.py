@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
 )
 
 from .backup import backup_database
-from .core import BASE, MODELS, LocalClient
+from .core import BASE, DEFAULT_MODEL, MODELS, LocalClient
 from .task import BackgroundTask
 
 
@@ -19,7 +19,8 @@ def set_model_choices(combo, available, preferred):
     combo.clear()
     combo.addItems(choices)
     if choices:
-        combo.setCurrentText(preferred if preferred in choices else choices[0])
+        fallback = DEFAULT_MODEL if DEFAULT_MODEL in choices else choices[0]
+        combo.setCurrentText(preferred if preferred in choices else fallback)
 
 
 class SettingsDialog(QDialog):

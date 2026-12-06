@@ -169,6 +169,52 @@ class Journal:
     def set_hotkeys(self, keys):
         self._set_json_preference('hotkeys', dict(keys))
 
+    def game_executable(self, game):
+        """The game's program file name, chosen once by the user, used to notice when the game is in front."""
+        value = self._json_preference(f'game_exe:{game}')
+        return value if isinstance(value, str) and valid_executable(value) else None
+
+    def set_game_executable(self, game, exe):
+        if exe is not None and not valid_executable(exe):
+            raise ValueError('ชื่อโปรแกรมเกมไม่ถูกต้อง')
+        self._set_json_preference(f'game_exe:{game}', None if exe is None else exe.lower())
+
+    def game_executables(self):
+        """Lower-case exe name -> game id for every game with a known program."""
+        with self._connect() as connection:
+            rows = connection.execute("SELECT name, value FROM preferences WHERE name LIKE 'game_exe:%'").fetchall()
+        found = {}
+        for name, value in rows:
+            try:
+                exe = json.loads(value)
+            except ValueError:
+                continue
+            if isinstance(exe, str) and valid_executable(exe):
+                found[exe.lower()] = name.split(':', 1)[1]
+        return found
+
+    def quick_bar(self):
+        """Quick bar settings: shown when a game is in front, and its position as fractions of the screen."""
+        value = self._json_preference('quick_bar')
+        settings = {'enabled': True, 'position': None}
+        if isinstance(value, dict):
+            settings['enabled'] = value.get('enabled', True) is not False
+            position = value.get('position')
+            if (isinstance(position, list) and len(position) == 2
+                    and all(isinstance(part, (int, float)) and 0 <= part <= 1 for part in position)):
+                settings['position'] = tuple(position)
+        return settings
+
+    def set_quick_bar(self, settings):
+        position = settings.get('position')
+        self._set_json_preference('quick_bar', {'enabled': bool(settings.get('enabled', True)),
+                                                'position': list(position) if position else None})
+
+
+def valid_executable(name):
+    return (isinstance(name, str) and 5 <= len(name) <= 120 and name.lower().endswith('.exe')
+            and not any(char in name for char in '\\/:*?"<>|'))
+
 
 def valid_region(region):
     return (len(region) == 4 and 0 <= region[0] < region[2] <= 1 and 0 <= region[1] < region[3] <= 1)

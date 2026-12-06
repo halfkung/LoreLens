@@ -1,21 +1,33 @@
 import sqlite3
 from datetime import date
 from html import escape
+from urllib.parse import unquote, urlsplit
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
 
 from .appearance import card, page_header
 from .core import LocalClient
-from .research import fetch_source, source_url
+from .research import fetch_source, find_game_sources, source_url
 from .task import BackgroundTask
 
 
 MANUAL_NOTE = 'เขียนเอง'
+
+
+def source_label(url):
+    """Short name for a note's source: a Wikipedia article title, otherwise the site name."""
+    if not url:
+        return MANUAL_NOTE
+    parts = urlsplit(url)
+    if parts.hostname and parts.hostname.endswith('wikipedia.org') and parts.path.startswith('/wiki/'):
+        return unquote(parts.path[6:]).replace('_', ' ')
+    return parts.hostname or url
 
 
 def research_sources(sources, model, game, hints=()):
@@ -29,6 +41,19 @@ def research_sources(sources, model, game, hints=()):
         except (ValueError, RuntimeError) as error:
             failed.append((url, str(error)))
     return drafted, failed
+
+
+def discover_and_research(name, model, game, hints=()):
+    """Find the game's Wikipedia article and draft notes from it. Runs in a worker thread."""
+    found = find_game_sources(name)
+    client = LocalClient()
+    drafted, failed = [], []
+    for url, text in found:
+        try:
+            drafted.append((url, client.draft_source_notes(model, game, text, hints=hints)))
+        except (ValueError, RuntimeError) as error:
+            failed.append((url, str(error)))
+    return [url for url, _ in found], drafted, failed
 
 
 class TermDialog(QDialog):
@@ -87,7 +112,7 @@ class LibraryPanel(QWidget):
         layout.addLayout(columns, 1)
         left = QVBoxLayout()
         left.setSpacing(14)
-        columns.addLayout(left, 5)
+        columns.addLayout(left, 4)
 
         read_card, read = card('1 · อ่านแหล่งข้อมูล', 'ติ๊กแหล่งที่ต้องการ ยืนยันสิทธิ์ แล้วกดอ่านและสรุป '
                                'โมเดลสรุปเฉพาะข้อมูลพื้นฐานของโลกเกมเป็นโน้ตร่าง')
@@ -124,7 +149,13 @@ class LibraryPanel(QWidget):
         self.research = QPushButton('อ่านและสรุปที่เลือก')
         self.research.setObjectName('primary')
         self.research.clicked.connect(self.research_selected)
-        read.addWidget(self.research)
+        self.discover = QPushButton('ค้นหาข้อมูลเกมให้')
+        self.discover.setToolTip('หาหน้า Wikipedia ของเกมนี้จากชื่อเกม เพิ่มเข้ารายการ แล้วสรุปเป็นโน้ตร่าง')
+        self.discover.clicked.connect(self.discover_sources)
+        row = QHBoxLayout()
+        row.addWidget(self.research, 1)
+        row.addWidget(self.discover)
+        read.addLayout(row)
         left.addWidget(read_card)
 
         manual_card, manual = card()
@@ -158,16 +189,40 @@ class LibraryPanel(QWidget):
         left.addWidget(manual_card)
         left.addStretch(1)
 
-        notes_card, notes = card('2 · ตรวจและอนุมัติโน้ต', 'เลือกได้หลายแถวด้วย Ctrl หรือ Shift '
+        notes_card, notes = card('2 · ตรวจและอนุมัติโน้ต', 'ติ๊กโน้ตที่ถูกต้องและไม่สปอยล์ แล้วกดอนุมัติ '
                                  'เฉพาะโน้ตที่อนุมัติแล้วถูกใช้ตอนแปล')
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(['โน้ต', 'แหล่งที่มา', 'วันที่', 'สถานะ'])
+        pick = QHBoxLayout()
+        pick.setSpacing(12)
+        self.select_all = QCheckBox('เลือกทั้งหมด')
+        self.select_all.setTristate(False)
+        self.select_all.clicked.connect(self.check_all)
+        pick.addWidget(self.select_all)
+        self.select_drafts = QPushButton('เลือกเฉพาะร่าง')
+        self.select_drafts.setObjectName('link')
+        self.select_drafts.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.select_drafts.clicked.connect(self.check_drafts)
+        pick.addWidget(self.select_drafts)
+        pick.addStretch(1)
+        self.picked = QLabel()
+        self.picked.setObjectName('hint')
+        pick.addWidget(self.picked)
+        self.show_filter = QComboBox()
+        self.show_filter.addItems(['แสดงทั้งหมด', 'เฉพาะร่าง', 'เฉพาะที่อนุมัติแล้ว'])
+        self.show_filter.currentIndexChanged.connect(self.apply_filter)
+        pick.addWidget(self.show_filter)
+        notes.addLayout(pick)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(['โน้ต', 'ที่มา', 'สถานะ'])
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(1, 150)
-        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(1, 130)
+        self.table.setColumnWidth(2, 96)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.verticalHeader().setVisible(False)
+        header.sectionResized.connect(lambda *_: self.table.resizeRowsToContents())
+        self.table.itemChanged.connect(self.update_picked)
         self.table.setWordWrap(True)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -283,13 +338,44 @@ class LibraryPanel(QWidget):
         if not self.permission.isChecked():
             self.status.setText('ติ๊กยืนยันสิทธิ์ใช้แหล่งข้อมูลก่อนอ่าน')
             return
-        model, game = self.model(), self.game_name
-        try:
-            hints = tuple(self.journal.glossary(self.game, self.profile.get('glossary', {})))
-        except (ValueError, sqlite3.Error):
-            hints = tuple(self.profile.get('glossary', {}))
+        model, game, hints = self.model(), self.game_name, self.research_hints()
         self.start_task(lambda: research_sources(sources, model, game, hints), self.store_research,
                         f'กำลังอ่านและสรุป {len(sources)} แหล่ง…')
+
+    def research_hints(self):
+        try:
+            return tuple(self.journal.glossary(self.game, self.profile.get('glossary', {})))
+        except (ValueError, sqlite3.Error):
+            return tuple(self.profile.get('glossary', {}))
+
+    def discover_sources(self):
+        """Look the game up on Wikipedia by name, keep the page as a source and draft notes from it."""
+        if self.worker is not None or self.store is None:
+            return
+        if not self.permission.isChecked():
+            self.status.setText('ติ๊กยืนยันสิทธิ์ใช้แหล่งข้อมูลก่อนค้นหา')
+            return
+        name, model, hints = self.game_name, self.model(), self.research_hints()
+        self.start_task(lambda: discover_and_research(name, model, name, hints), self.store_discovery,
+                        f'กำลังหาหน้า Wikipedia ของ {name} แล้วสรุป…')
+
+    def store_discovery(self, result):
+        found, drafted, failed = result
+        if not found:
+            self.status.setText(f'ไม่พบหน้า Wikipedia ภาษาอังกฤษของ {self.game_name} '
+                                'ลองวาง URL วิกิหรือหน้าข้อมูลของเกมเองในช่องด้านบน')
+            return
+        try:
+            known = set(self.journal.game_sources(self.game)) | {
+                source['url'] for source in self.profile.get('sources', [])}
+            new = [url for url in found if url not in known]
+            if new:
+                self.journal.set_game_sources(self.game, [*self.journal.game_sources(self.game), *new])
+        except sqlite3.Error as error:
+            self.status.setText(str(error))
+            return
+        self.load_sources()
+        self.store_research((drafted, failed))
 
     def store_research(self, result):
         drafted, failed = result
@@ -425,26 +511,78 @@ class LibraryPanel(QWidget):
         self.status.setText('บันทึกร่างแล้ว กดอนุมัติโน้ตที่ต้องการให้ใช้ตอนแปล')
 
     def refresh(self):
+        self.table.blockSignals(True)
         self.table.setRowCount(0)
-        if self.store is None:
-            return
         try:
-            notes = self.store.notes(self.game)
+            notes = self.store.notes(self.game) if self.store is not None else []
         except sqlite3.Error as error:
             self.status.setText(str(error))
-            return
+            notes = []
         for note_id, note, url, retrieved, approved in notes:
             row = self.table.rowCount()
             self.table.insertRow(row)
-            for column, value in enumerate((note, url or MANUAL_NOTE, retrieved, 'อนุมัติแล้ว' if approved else 'ร่าง')):
-                item = QTableWidgetItem(value)
-                item.setToolTip(f'<qt>{escape(value)}</qt>')
-                self.table.setItem(row, column, item)
-            self.table.item(row, 0).setData(Qt.ItemDataRole.UserRole, note_id)
+            item = QTableWidgetItem(note)
+            item.setToolTip(f'<qt>{escape(note)}</qt>')
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            item.setData(Qt.ItemDataRole.UserRole, note_id)
+            item.setData(Qt.ItemDataRole.UserRole + 1, bool(approved))
+            self.table.setItem(row, 0, item)
+            source = QTableWidgetItem(source_label(url))
+            source.setData(Qt.ItemDataRole.UserRole, url)
+            source.setData(Qt.ItemDataRole.UserRole + 1, retrieved)
+            source.setToolTip(f'<qt>{escape(url or MANUAL_NOTE)}<br>อ่านเมื่อ {escape(retrieved)}</qt>')
+            self.table.setItem(row, 1, source)
+            status = QTableWidgetItem('อนุมัติแล้ว' if approved else 'ร่าง')
+            status.setForeground(QColor('#8fe0bf' if approved else '#e6bd62'))
+            self.table.setItem(row, 2, status)
+        self.table.blockSignals(False)
+        self.apply_filter()
+
+    def visible_rows(self):
+        return [row for row in range(self.table.rowCount()) if not self.table.isRowHidden(row)]
+
+    def checked_rows(self):
+        return [row for row in self.visible_rows()
+                if self.table.item(row, 0).checkState() == Qt.CheckState.Checked]
+
+    def set_checked(self, rows):
+        self.table.blockSignals(True)
+        for row in range(self.table.rowCount()):
+            self.table.item(row, 0).setCheckState(Qt.CheckState.Checked if row in rows else Qt.CheckState.Unchecked)
+        self.table.blockSignals(False)
+        self.update_picked()
+
+    def check_all(self, checked):
+        self.set_checked(set(self.visible_rows()) if checked else set())
+
+    def check_drafts(self):
+        self.set_checked({row for row in self.visible_rows()
+                          if not self.table.item(row, 0).data(Qt.ItemDataRole.UserRole + 1)})
+
+    def apply_filter(self):
+        wanted = self.show_filter.currentIndex()
+        for row in range(self.table.rowCount()):
+            approved = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole + 1)
+            self.table.setRowHidden(row, wanted == 1 and approved or wanted == 2 and not approved)
+        # Rows that are hidden are never acted on.
+        self.set_checked(set(self.checked_rows()))
         self.table.resizeRowsToContents()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Wrapped notes need new row heights once the note column has its final width.
+        self.table.resizeRowsToContents()
+
+    def update_picked(self, *_):
+        visible, checked = len(self.visible_rows()), len(self.checked_rows())
+        self.picked.setText(f'เลือก {checked} จาก {visible}' if visible else 'ยังไม่มีโน้ต')
+        self.select_all.setChecked(bool(visible) and checked == visible)
+
     def selected_rows(self):
-        return sorted({index.row() for index in self.table.selectionModel().selectedRows()})
+        """Ticked rows; without ticks, the highlighted rows (Ctrl/Shift selection)."""
+        return self.checked_rows() or sorted(
+            {index.row() for index in self.table.selectionModel().selectedRows() if not self.table.isRowHidden(index.row())})
 
     def approve_selected(self):
         self.update_notes(self.store.approve)
@@ -457,10 +595,10 @@ class LibraryPanel(QWidget):
         if self.note.toPlainText().strip():
             self.status.setText('บันทึกหรือล้างโน้ตที่ค้างอยู่ก่อนคัดลอกโน้ตอื่น')
             return
-        source = self.table.item(row, 1).text()
-        self.url.setText('' if source == MANUAL_NOTE else source)
-        self.draft_origin = '' if source == MANUAL_NOTE else source
-        self.draft_date = self.table.item(row, 2).text()
+        source = self.table.item(row, 1).data(Qt.ItemDataRole.UserRole) or ''
+        self.url.setText(source)
+        self.draft_origin = source
+        self.draft_date = self.table.item(row, 1).data(Qt.ItemDataRole.UserRole + 1)
         self.note.setPlainText(item.text())
         self.manual_toggle.setChecked(True)
 
@@ -472,7 +610,7 @@ class LibraryPanel(QWidget):
     def update_notes(self, operation):
         rows = self.selected_rows()
         if not rows:
-            self.status.setText('เลือกโน้ตในตารางก่อน กด Ctrl หรือ Shift เพื่อเลือกหลายแถว')
+            self.status.setText('ติ๊กโน้ตในตารางก่อน หรือกดเลือกทั้งหมด')
             return
         try:
             for row in rows:
