@@ -1,3 +1,4 @@
+import io
 import os
 import sqlite3
 import tempfile
@@ -8,11 +9,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QTableWidgetItem
 
-from lorelens.app import Window
+from lorelens.app import GlossaryDialog, Window
+from lorelens.core import NO_TEXT, TranslationResult
+from lorelens.crop import CropDialog
 
 
 class TestWindow(unittest.TestCase):
@@ -61,13 +64,68 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(self.window.image, image)
         self.assertEqual(self.window.image_name, screenshot.name)
 
+    def test_screenshot_crop_drag_cancel_and_restore_full_image(self):
+        window = self.window
+        screenshot = Path(self.directory) / 'cutscene.png'
+        Image.new('RGB', (2400, 1200), 'white').save(screenshot)
+        saved_bytes = screenshot.read_bytes()
+        with patch.object(QFileDialog, 'getOpenFileName', return_value=(str(screenshot), '')):
+            self.click(window.choose)
+        full_image = window.image
+
+        def drag_and_apply(dialog):
+            dialog.show()
+            QTest.qWait(10)
+            view = dialog.preview
+            start = view.mapFromScene(QPointF(400, 400))
+            end = view.mapFromScene(QPointF(1200, 600))
+            QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
+            QTest.mouseMove(view.viewport(), end, 10)
+            QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end)
+            self.assertTrue(dialog.apply.isEnabled())
+            self.click(dialog.apply)
+            return dialog.result()
+
+        with patch.object(CropDialog, 'exec', new=drag_and_apply):
+            self.click(window.crop_image)
+        with Image.open(io.BytesIO(window.image)) as image:
+            self.assertAlmostEqual(image.width, 1200, delta=6)
+            self.assertAlmostEqual(image.height, 300, delta=6)
+        self.assertNotEqual(window.image, full_image)
+        crop = window.image_crop
+        cropped_image = window.image
+
+        def cancel(dialog):
+            self.assertEqual(dialog.crop, crop)
+            dialog.set_crop((0, 0, 500, 500))
+            dialog.reject()
+            return dialog.result()
+
+        with patch.object(CropDialog, 'exec', new=cancel):
+            self.click(window.crop_image)
+        self.assertEqual(window.image, cropped_image)
+        self.assertEqual(window.image_crop, crop)
+
+        def restore(dialog):
+            dialog.use_full_image()
+            return dialog.result()
+
+        with patch.object(CropDialog, 'exec', new=restore):
+            self.click(window.crop_image)
+        self.assertEqual(window.image, full_image)
+        self.assertIsNone(window.image_crop)
+        self.assertEqual(screenshot.read_bytes(), saved_bytes)
+        self.click(window.clear_image)
+        self.assertIsNone(window.original_image)
+        self.assertFalse(window.crop_image.isEnabled())
+
     def test_session_specific_memory_and_manually_edited_save(self):
         journal = self.window.journal
         journal.add('aion2', 'aion2-first-play', 'Private to this session', 'คำเดิม', True)
         journal.add('aion2', 'other-session', 'Other session', 'อื่น')
         journal.add('other-game', 'aion2-first-play', 'Other game', 'อื่น')
         self.window.source.setPlainText('Wait here.')
-        with patch('lorelens.app.LocalClient.translate', return_value='รอที่นี่') as translate:
+        with patch('lorelens.app.LocalClient.translate_result', return_value=TranslationResult('Wait here.', 'รอที่นี่')) as translate:
             self.click(self.window.go)
             self.wait_for_worker()
             first_history = translate.call_args.kwargs['history']
@@ -92,7 +150,7 @@ class TestWindow(unittest.TestCase):
 
     def test_worker_failure_recovers_and_reports_error(self):
         self.window.source.setPlainText('Wait here.')
-        with patch('lorelens.app.LocalClient.translate', side_effect=RuntimeError('Ollama timed out.')):
+        with patch('lorelens.app.LocalClient.translate_result', side_effect=RuntimeError('Ollama timed out.')):
             self.click(self.window.go)
             self.wait_for_worker()
         self.assertEqual(self.window.status.text(), 'Ollama timed out.')
@@ -105,18 +163,20 @@ class TestWindow(unittest.TestCase):
 
         def translate(**kwargs):
             finish.wait(timeout=5)
-            return 'รอที่นี่'
+            return TranslationResult('Wait here.', 'รอที่นี่')
 
         self.window.source.setPlainText('Wait here.')
-        with patch('lorelens.app.LocalClient.translate', side_effect=translate):
+        with patch('lorelens.app.LocalClient.translate_result', side_effect=translate):
             self.click(self.window.go)
             try:
+                self.assertFalse(self.window.choose.isEnabled())
                 with patch.object(QMessageBox, 'information') as info:
                     self.assertFalse(self.window.close())
                 info.assert_called_once()
             finally:
                 finish.set()
                 self.wait_for_worker()
+        self.assertTrue(self.window.choose.isEnabled())
         self.assertTrue(self.window.close())
 
     def test_journal_errors_allow_retry(self):
@@ -126,7 +186,7 @@ class TestWindow(unittest.TestCase):
         self.assertIn('Could not read session memory', self.window.status.text())
         self.assertIsNone(self.window.worker)
 
-        with patch('lorelens.app.LocalClient.translate', return_value='รอที่นี่'):
+        with patch('lorelens.app.LocalClient.translate_result', return_value=TranslationResult('Wait here.', 'รอที่นี่')):
             self.click(self.window.go)
             self.wait_for_worker()
         with patch.object(self.window.journal, 'add', side_effect=sqlite3.OperationalError('locked')):
@@ -154,7 +214,7 @@ class TestWindow(unittest.TestCase):
                 self.assertFalse(window.memory.isEnabled())
                 self.assertFalse(window.reset.isEnabled())
                 window.source.setPlainText('Wait here.')
-                with patch('lorelens.app.LocalClient.translate', return_value='รอที่นี่'):
+                with patch('lorelens.app.LocalClient.translate_result', return_value=TranslationResult('Wait here.', 'รอที่นี่')):
                     self.click(window.go)
                     deadline = time.monotonic() + 5
                     while window.worker is not None and time.monotonic() < deadline:
@@ -164,3 +224,52 @@ class TestWindow(unittest.TestCase):
                 self.assertFalse(window.save.isEnabled())
             finally:
                 window.close()
+
+    def test_glossary_edits_reach_next_translation(self):
+        window = self.window
+        dialog = GlossaryDialog(window, window.journal, window.profile, {'Daeva': 'Daeva'})
+        self.addCleanup(dialog.close)
+        dialog.table.setItem(0, 1, QTableWidgetItem('เดวา'))
+        dialog.add_row()
+        dialog.table.setItem(1, 0, QTableWidgetItem('daeva'))
+        dialog.table.setItem(1, 1, QTableWidgetItem('อีกชื่อ'))
+        dialog.accept()
+        self.assertIn('repeats', dialog.message.text())
+        dialog.remove_row()
+        dialog.accept()
+        window.source.setPlainText('Wait, Daeva.')
+        with patch('lorelens.app.LocalClient.translate_result', return_value=TranslationResult('Wait, Daeva.', 'รอก่อน เดวา')) as translate:
+            self.click(window.go)
+            self.wait_for_worker()
+        self.assertEqual(translate.call_args.kwargs['profile']['glossary'], {'Daeva': 'เดวา'})
+
+    def test_reviewed_final_source_is_saved_and_edits_skip_cache(self):
+        window = self.window
+        window.image = b'image'
+        original = TranslationResult('Wait, Dadeva.', 'รอก่อน Dadeva', cache_key='first')
+        corrected = TranslationResult('Wait, Daeva.', 'รอก่อน Daeva', cache_key='corrected')
+        with patch('lorelens.app.LocalClient.translate_result', side_effect=[original, corrected]) as translate:
+            self.click(window.go)
+            self.wait_for_worker()
+            window.transcript.setPlainText('Wait, Daeva.')
+            self.click(window.retranslate)
+            self.wait_for_worker()
+            self.assertEqual(translate.call_args.kwargs['text'], corrected.source)
+            self.assertIsNone(translate.call_args.kwargs['image'])
+        window.verified.setChecked(True)
+        window.output.setPlainText('โปรดรอก่อน Daeva')
+        self.assertFalse(window.verified.isChecked())
+        window.verified.setChecked(True)
+        self.click(window.save)
+        recent = window.journal.recent('aion2', 'aion2-first-play')[0]
+        self.assertEqual(recent, {'source': corrected.source, 'translation': 'โปรดรอก่อน Daeva', 'user_verified': True})
+        self.assertIsNone(window.journal.cached('aion2', 'aion2-first-play', 'corrected'))
+
+    def test_blank_image_result_is_not_saveable(self):
+        self.window.image = b'image'
+        result = TranslationResult('', NO_TEXT, 'no_text')
+        with patch('lorelens.app.LocalClient.translate_result', return_value=result):
+            self.click(self.window.go)
+            self.wait_for_worker()
+        self.assertEqual(self.window.output.toPlainText(), NO_TEXT)
+        self.assertFalse(self.window.save.isEnabled())

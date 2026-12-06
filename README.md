@@ -1,10 +1,10 @@
 # LoreLens — Local AI Game Translator & Story Companion
-Personal Windows desktop project. First game: AION 2. v0.1 starter (not a production release).
+Personal Windows desktop project for AION 2. See [milestone status](docs/STATUS.md) for verification and open issues.
 
-## What works in the starter
-- Import a user-saved PNG/JPEG/WebP screenshot (crop externally) or paste text; translate via local Ollama vision model without a separate OCR engine.
-- AION 2 introductory profile and editable glossary; recent six journal entries optionally included as context.
-- Editable translation, manual save/review flag, session-isolated SQLite journal and clear-session action.
+## What works
+- Import a user-saved PNG/JPEG/WebP screenshot, crop it in LoreLens if needed, or paste text. Translation uses local Ollama with the Gemma vision model.
+- AION 2 introductory profile and a per-game glossary editor. Reviewed session dialogue can be included within a bounded context.
+- Editable source transcription and Thai translation. Reviewed results and the session cache are stored in the local SQLite journal.
 - Localhost-only HTTP client, no cloud API, no game process interaction. Source image is not copied to the journal.
 
 ## Windows setup (PowerShell)
@@ -24,15 +24,15 @@ ExecutionPolicy Bypass applies only to these PowerShell processes; inspect the s
 
 ## First test
 1. Before playing, test pasted synthetic text: `The scout will meet us at the gate. Do not open it until she arrives.` Verify negation and pronouns.
-2. Take a screenshot using a permitted game screenshot function, then close the game before importing the image for the initial tests. Crop to NPC dialogue (include speaker if present). Use only your own permitted screenshots; avoid chat/private data.
-3. Open screenshot, select model, click Translate locally, review output, tick reviewed if appropriate and save. Use a distinct session name for another character/playthrough. Uncheck memory for comparison. No live capture, overlay or game automation in this release.
+2. For an opening cutscene, save the frames you want using a capture method the game permits. Import those files after closing the game. Use one session for the cutscene and open its images in the order they appeared.
+3. Open a screenshot and select an installed model. To work with small subtitles or exclude menu text, click **Crop screenshot**, drag around the subtitles and use **Use crop**. **Use full image** restores the whole frame. Click **Translate locally** and check the source and Thai. Edit the source and use **Translate edited source** if needed. Tick the review box after checking both fields, then save.
 4. Record latency shown in the app; see docs/QA.md. Journal path: `%LOCALAPPDATA%\LoreLens\journal.sqlite3`. Clear a session in the app or delete the DB while closed to reset all local history.
 
 ## Codex handoff
 Open this folder in VS Code or Codex. Read AGENTS.md, docs/PRD.md, docs/ARCHITECTURE.md, docs/ROADMAP.md, docs/QA.md and docs/CODEX_START.md. Start from milestone M0, not all milestones at once. Git is optional; recommended local version control. No remote repo is required.
 
 ## Status / known limitations
-Core tests pass (6/6) and Python syntax compiles in the creation environment. Windows GUI, actual local model, GPU usage, translation quality and AION 2 compliance/compatibility were NOT tested. The starter does not implement a research crawler, RAG, live capture, overlay, automatic story summaries, or automatic game detection. Recent journal entries are user-saved, not a canonical story graph; image-only entries record filename and translation, not original dialogue. Prompt instructions are best-effort, not a spoiler or injection-proof guarantee. Profile is intentionally small. Dependencies are version-ranged, not a reproducible lockfile yet.
+See [verification results](docs/STATUS.md) and the [local benchmark workflow](docs/QA.md). Review the model's source transcription, warnings and Thai before saving. The journal stores selected results and the game profile contains only a small set of introductory facts.
 
 ## Game policy
 Check https://www.plaync.com/policy/operation/aion2global/en and https://help.plaync.com/faq/aion2global/view?faqNo=7164. Unauthorized programs can lead to sanctions. There is no verified blanket permission for overlays/capture. Keep live modes disabled until the relevant regional operator confirms permitted use. Do not bypass protection. Personal use does not remove terms or copyright obligations. Store only needed source notes and user-provided materials; do not distribute game assets.

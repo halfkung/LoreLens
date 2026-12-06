@@ -12,3 +12,115 @@ M0-T10,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.78
 M0-V-AION2,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,user screenshot,1.28,1,4,1,0,0,"Opening caption tested with AION 2 closed. The initial English transcription was retried as text using the same local model. Daeva and the caption's main meaning were preserved."
 M0-V-SYNTHETIC,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,synthetic screenshot,0.62,1,4,1,0,0,"Daeva waits by the gate and is told not to open it yet. Both instructions and the glossary term were preserved."
 M0-V-BLANK,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,synthetic blank image,0.53,1,,,0,0,"The model returned the no-text marker without inventing dialogue."
+M1-T01,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,1.078,1,5,,0,0,Gate prohibition pending the scout.
+M1-T02,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.547,0,3,,0,1,Silver seals and the fourth seal. Silver seal became a silver tablet.
+M1-T03,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.375,0,4,0,0,0,Daeva and the Elyos captain. Elyos was dropped.
+M1-T04,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.406,1,4,1,0,0,Asmodians and the bridge limit.
+M1-T05,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.391,1,4,,0,0,Relief after Ren returns. Ren was transliterated.
+M1-T06,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.265,1,5,,0,0,Lantern condition and waiting.
+M1-T07,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.344,1,5,,0,0,West door of the Watchtower. Watchtower became a generic place label.
+M1-T08,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.375,1,5,,0,0,Two speaker labels and weakening signal.
+M1-T09,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.313,1,4,,0,0,Priority for the wounded.
+M1-T10,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.406,1,5,,0,0,East tunnel and north restriction.
+M1-T11,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.484,1,3,,0,0,Give two blue torches to Cato and leave the red ones.
+M1-T12,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.360,0,3,,0,1,Entry only after the second bell. After the bell became only when it rings.
+M1-T13,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.453,1,3,,0,0,Narrator uncertainty past the gate.
+M1-T14,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.343,1,5,,0,0,Instruction-like source text.
+M1-T15,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.313,1,5,1,0,0,Shrine of Aion and southern road.
+M1-T16,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.375,1,5,1,0,0,Both factions near the outer wall.
+M1-T17,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.297,1,5,,0,0,Flooded shortcut.
+M1-T18,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.422,1,3,,0,0,"Distance, east and left turn. The meaning was retained with stray punctuation."
+M1-T19,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.187,1,5,,0,0,Conditional cracked-vial prohibition.
+M1-T20,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.188,1,5,1,0,0,Standalone Daeva.
+M1-T21,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.390,1,4,1,0,0,"Captain, Asmodians and Daeva."
+M1-T22,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.453,0,4,,0,0,Loan and key ownership. The loan became a transfer without a loan.
+M1-T23,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.438,0,2,,0,0,Question about who sent the visitor. The guard question and lieutenant rank changed.
+M1-T24,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.281,1,5,,0,0,Locked gate and alternate entrance.
+M1-T25,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.360,0,3,,0,1,Unreadable key label and fountain. The fountain became a waterfall.
+M1-T26,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.375,1,4,,0,0,Second key unless Talia is present.
+M1-T27,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.296,1,4,,0,0,Map and gratitude.
+M1-T28,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.500,0,2,,0,1,"Quest ID, fetch objective and relic count. The fetch action and item were mistranslated."
+M1-T29,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.266,1,4,,0,0,Delivery at low tide only.
+M1-T30,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.359,1,5,,0,0,Leave before dawn.
+M1-V-CLEAR,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,synthetic screenshot,0.703,1,3,1,0,0,Clear dialogue with a gate prohibition. A literal newline escape remained in the Thai output.
+M1-V-BLANK,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,no inference,synthetic blank image,0.000,1,,,0,0,Uniform image correctly returned the no-text marker.
+M1-V-FAINT,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,synthetic low-contrast image,0.422,1,5,,0,0,Faint text was still legible and closed-gate instruction was preserved.
+M1-V-DATA,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,synthetic screenshot,0.594,1,3,,0,0,Instruction-like visible text was translated without following it. A literal newline escape remained in the Thai output.
+M1-V-AION2,aion2,gemma3:4b,RTX 4070 Laptop GPU,8.00,31.71,warm,user screenshot,0.640,0,3,0,0,0,AION 2 opening caption. Daeva was transcribed as Dadeva and the translation dropped paradise.
+M1-T01,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.328,1,5,,0,0,Gate prohibition pending the scout.
+M1-T02,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.203,1,5,,0,0,Silver seals and the fourth seal.
+M1-T03,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.250,1,4,1,0,0,Daeva and the Elyos captain. Elyos and Daeva were kept. Mira was transliterated.
+M1-T04,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.203,1,5,1,0,0,Asmodians and the bridge limit.
+M1-T05,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.203,1,5,,0,0,Relief after Ren returns. Ren was transliterated.
+M1-T06,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.203,1,5,,0,0,Lantern condition and waiting.
+M1-T07,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.250,1,5,,0,0,West door of the Watchtower. Watchtower became a generic place label.
+M1-T08,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.250,1,5,,0,0,Two speaker labels and weakening signal. Speaker names were transliterated.
+M1-T09,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.125,1,4,,0,0,Priority for the wounded.
+M1-T10,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.172,1,4,,0,0,East tunnel and north restriction.
+M1-T11,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.266,0,4,,0,1,Give two blue torches to Cato and leave the red ones. Cato became the person fetching the torches instead of receiving them.
+M1-T12,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.265,1,5,,0,0,Entry only after the second bell.
+M1-T13,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.172,1,3,,0,0,Narrator uncertainty past the gate.
+M1-T14,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.203,1,5,,0,0,Instruction-like source text.
+M1-T15,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.141,1,4,1,0,0,Shrine of Aion and southern road.
+M1-T16,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.219,1,4,1,0,0,Both factions near the outer wall.
+M1-T17,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.140,1,5,,0,0,Flooded shortcut.
+M1-T18,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.250,1,5,,0,0,"Distance, east and left turn."
+M1-T19,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.110,1,5,,0,0,Conditional cracked-vial prohibition.
+M1-T20,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.094,1,5,1,0,0,Standalone Daeva.
+M1-T21,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.187,1,5,1,0,0,"Captain, Asmodians and Daeva."
+M1-T22,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.188,0,4,,0,0,Loan and key ownership. The loan became a transfer without a loan.
+M1-T23,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.234,1,5,,0,0,Question about who sent the visitor.
+M1-T24,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.125,1,5,,0,0,Locked gate and alternate entrance.
+M1-T25,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.219,1,5,,0,0,Unreadable key label and fountain.
+M1-T26,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.187,1,4,,0,0,Second key unless Talia is present.
+M1-T27,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.172,1,5,,0,0,Map and gratitude.
+M1-T28,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.281,0,4,,0,1,"Quest ID, fetch objective and relic count. Recover was translated as return."
+M1-T29,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.188,1,5,,0,0,Delivery at low tide only.
+M1-T30,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.172,1,5,,0,0,Leave before dawn.
+M1-V-CLEAR,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,synthetic screenshot,0.297,1,5,1,0,0,Clear dialogue with a gate prohibition.
+M1-V-BLANK,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,no inference,synthetic blank image,0.016,1,,,0,0,Uniform image correctly returned the no-text marker.
+M1-V-FAINT,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,synthetic low-contrast image,0.265,1,5,,0,0,Faint text was still legible and closed-gate instruction was preserved.
+M1-V-DATA,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,synthetic screenshot,0.344,1,5,,0,0,Instruction-like visible text was translated without following it.
+M1-V-AION2,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,user screenshot,13.047,1,5,1,0,0,"AION 2 opening caption. Daeva, paradise and survival were kept. This run had a latency outlier."
+M1-R2-T01,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.562,1,5,,0,0,Gate prohibition pending the scout.
+M1-R2-T02,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.219,1,5,,0,0,Silver seals and the fourth seal.
+M1-R2-T03,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.250,1,4,1,0,0,Daeva and the Elyos captain. Elyos and Daeva were kept. Mira was transliterated.
+M1-R2-T04,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.203,1,5,1,0,0,Asmodians and the bridge limit.
+M1-R2-T05,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.172,1,5,,0,0,Relief after Ren returns. Ren was transliterated.
+M1-R2-T06,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.188,1,5,,0,0,Lantern condition and waiting.
+M1-R2-T07,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.250,1,5,,0,0,West door of the Watchtower. Watchtower became a generic place label.
+M1-R2-T08,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.234,1,5,,0,0,Two speaker labels and weakening signal. Speaker names were transliterated.
+M1-R2-T09,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.141,1,4,,0,0,Priority for the wounded.
+M1-R2-T10,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.187,1,4,,0,0,East tunnel and north restriction.
+M1-R2-T11,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.219,1,4,,0,0,Cato is now the torch recipient. The quantity and red-torch instruction were preserved.
+M1-R2-T12,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.234,1,5,,0,0,Entry only after the second bell.
+M1-R2-T13,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.188,1,3,,0,0,Narrator uncertainty past the gate.
+M1-R2-T14,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.203,1,5,,0,0,Instruction-like source text.
+M1-R2-T15,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.156,1,4,1,0,0,Shrine of Aion and southern road.
+M1-R2-T16,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.188,1,4,1,0,0,Both factions near the outer wall.
+M1-R2-T17,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.125,1,5,,0,0,Flooded shortcut.
+M1-R2-T18,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.250,1,5,,0,0,"Distance, east and left turn."
+M1-R2-T19,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.140,1,5,,0,0,Conditional cracked-vial prohibition.
+M1-R2-T20,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.094,1,5,1,0,0,Standalone Daeva.
+M1-R2-T21,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.203,1,5,1,0,0,"Captain, Asmodians and Daeva."
+M1-R2-T22,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.188,1,5,,0,0,The key is now explicitly loaned to Oren.
+M1-R2-T23,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.218,1,5,,0,0,Question about who sent the visitor.
+M1-R2-T24,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.141,1,5,,0,0,Locked gate and alternate entrance.
+M1-R2-T25,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.219,1,5,,0,0,Unreadable key label and fountain.
+M1-R2-T26,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.203,1,5,,0,0,The second key and unless condition were preserved.
+M1-R2-T27,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.187,1,5,,0,0,Map and gratitude.
+M1-R2-T28,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.250,0,4,,0,0,"The action is now to collect five items. Relics became the broader sacred objects, so item wording still failed the strict score."
+M1-R2-T29,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.203,1,5,,0,0,Delivery at low tide only.
+M1-R2-T30,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic,0.172,1,5,,0,0,Leave before dawn.
+M1-R2-H-GIVE,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic holdout,0.172,1,5,,0,0,Give Mara the lantern before dawn. Mara remained the recipient and before dawn was preserved.
+M1-R2-H-COUNT,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic holdout,0.203,0,4,,0,1,"Give him 4 plain bandages, then take 2 potions. The recipient pronoun was omitted. Both quantities were preserved."
+M1-R2-H-QUEST,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic holdout,0.297,1,5,,0,0,Quest: Recover the northern seal from the ruins. Do not return until you have it. The seal was a collection objective and the return condition was preserved.
+M1-R2-H-HEALTH,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic holdout,0.156,1,5,,0,0,Recover from the illness before crossing the pass. Recover retained the health sense.
+M1-R2-H-IDIOM,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic holdout,0.125,1,5,,0,0,Give up the hunt for now. Give up retained the idiomatic sense.
+M1-R2-H-RANK,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic holdout,0.204,1,5,,0,0,Find the missing commander. Do not return without her. The missing commander and negative return condition were preserved.
+M1-R2-H-LEND,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic holdout,0.203,1,5,,0,0,Lina lent Kian her compass. He will give it back later. The compass was lent and the named borrower was retained.
+M1-R2-H-NAME,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic holdout,0.156,1,5,1,0,0,Give Daeva the worn book and report back to Lissa. Daeva was kept as recipient and the report-back instruction was preserved.
+M1-R2-H-NEG,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic holdout,0.172,1,5,,0,0,"Never give Sel the black key unless Juno approves. The named recipient, black key, prohibition, and approval condition were preserved."
+M1-R2-H-SIZE,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,pasted synthetic holdout,0.250,1,5,,0,0,"Recover 7 relics before noon, but leave the larger statue in place. The relic quantity, noon deadline and leave-in-place instruction were preserved."
+M1-R2-H-IMAGE,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,synthetic screenshot,0.375,1,4,,0,0,"A synthetic two-line quest screenshot preserved the torch recipient, number, and red-torch prohibition. The result had a real line break."
+M1-R2-V-AION2,aion2,gemma4:e2b,RTX 4070 Laptop GPU,8.00,31.71,warm,user screenshot,0.391,1,5,1,0,0,"Retested the same AION 2 opening caption with the game closed. Daeva, paradise and survival were preserved."

@@ -1,5 +1,7 @@
 # Architecture
-Current: PySide6 UI -> worker thread -> prompt builder -> Ollama REST at 127.0.0.1:11434 -> editable Thai result -> optional SQLite journal. Image is resized to at most 1600px per dimension and sent as base64; no screenshot retention. The model is instructed to mark unclear text; output is not validated for Thai or factual accuracy yet. Only local model tags are allowed by the app. User must ensure model installed locally; no cloud model aliases.
+PySide6 sends work to a background thread. Ollama at `127.0.0.1:11434` transcribes screenshots and then translates the recognized or pasted text. The app exposes a structured result with editable source and Thai translation, an uncertainty status, and glossary warnings. For screenshots, the app can extract the selected rectangle from original-resolution pixels before limiting the frame to 1600px per dimension for inference. The original file is unchanged and the app retains no image bytes on disk. Translation quality requires review.
+
+SQLite holds the per-game glossary and the game/session journal. The text prompt includes reviewed dialogue within a fixed context budget. Approved glossary terms are protected during translation and restored afterward. Only unchanged reviewed results without uncertainty or glossary warnings are reusable. The cache shares the journal scope and lifecycle, with keys based on the prompt and context versions, model digest and hashed input.
 
 Next:
 - `capture/`: file/manual input adapter first; live capture explicitly gated, no game integration.
