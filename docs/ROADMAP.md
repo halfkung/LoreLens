@@ -4,15 +4,15 @@
 | M0 / v0.1 | Existing starter, Windows setup, model smoke test, error paths, UI review, benchmark 10 synthetic samples | Core tests + actual Windows screenshot/text translation; record model, hardware, results |
 | M1 / v0.2 | AION 2 sample corpus (user screenshots), glossary editor, source transcription, context budget, compare Gemma models; optional cache | 30 samples graded; review critical mistakes; choose model based on measured latency/quality |
 | M2 / v0.3 | Multi-game profiles, manual URL/note onboarding, approved source facts, FTS5 search, retrieval | Test isolation, blocked sources, prompt injection, spoiler fixtures, offline retrieval |
-| M3 / v0.4 | Journal viewer, session history, verified events, summary with evidence, correction/export/delete | Resume story after restart; no cross-game leakage; no spoilers in test fixtures |
+| M3 / v0.4 | Removed 2026-12-06 at the user's direction. Journal, session memory and story events were taken out; translation uses the glossary and game library only | — |
 | M4 / v0.5 | Optional external overlay/capture only if authorized; otherwise improve standalone workflow; settings, packaging, diagnostics | Permission evidence or keep disabled; Windows DPI/multi-monitor tests, benchmark FPS if allowed |
 
 Review each milestone before the next one. Use existing real-game material and synthetic fixtures for development. Expand real-game quality measurements as more examples are available. Model download size is not VRAM usage. If VRAM is limited, use a smaller local vision model or CPU/manual mode.
 
 ## Desktop UI plan
 
-1. Keep game, local model and session visible. Put screenshot and paste controls on the left, with editable Thai and source text on the right.
-2. Use separate Library and Journal tabs. Keep review, approval, evidence and session scope visible where the user makes decisions.
+1. Keep game and local model visible. Put screenshot and paste controls on the left, with editable Thai and source text on the right.
+2. Use a separate Library tab for game research. Keep approval and sources visible where the user makes decisions.
 3. Use consistent keyboard access, text contrast, spacing and button hierarchy. Verify the layout on Windows at standard and increased scaling.
 4. Ship startup preferences, an Ollama diagnostics check and a source archive with pinned dependencies for the standalone release. Live capture and overlay require the applicable permission and a separate decision.
 
@@ -25,7 +25,7 @@ Review each milestone before the next one. Use existing real-game material and s
 1. **ก่อนเข้าเกม** เปิด LoreLens เลือกเกมจากโปรไฟล์หรือรายชื่อเกมที่ติดตั้ง แล้วเห็นทันทีว่า Ollama กับโมเดลพร้อมหรือยัง เมื่อพร้อมให้เห็นปุ่มเริ่มและปุ่มลัดที่ตั้งไว้
 2. **ตั้งครั้งแรก** เลือกบริเวณซับกับตำแหน่งซับไทยจากภาพตัวอย่าง แอปจำการตั้งค่าตามเกม ความละเอียดและสเกลจอ ใช้ซ้ำได้เมื่อเล่นครั้งต่อไป
 3. **ระหว่างเล่น** กดปุ่มลัดหนึ่งครั้งเพื่อแปลซับที่เห็น ซับไทยขึ้นกลางล่างเหนือซับเดิม ปรับตำแหน่งและขนาดตัวอักษรได้ในการตั้งค่า แอปไม่แย่งโฟกัสหรือกดปุ่มในเกม มีปุ่มพักหรือหยุดที่เข้าถึงได้ทันที
-4. **หลังจบฉาก** เปิดผลที่เลือกเก็บไว้เพื่อตรวจทานใน Journal ชื่อเฉพาะยึดกลอสซารีของเกม แสดงเมื่ออ่านไม่ชัด และไม่เติมเนื้อเรื่องที่ยังไม่เห็น
+4. **ทุกบรรทัด** ชื่อเฉพาะยึดคำศัพท์เกม แสดงเมื่ออ่านไม่ชัด และไม่เติมเนื้อเรื่องที่ยังไม่เห็น
 
 หน้าแรกให้เห็นสถานะความพร้อมและปุ่มเริ่มเพียงจุดเดียว โหมดซ้อมและโหมดแปลไฟล์เข้าถึงได้จากหน้านี้ เก็บการตั้งค่า คลังศัพท์ และสมุดบันทึกไว้ในแท็บเดิมเพื่อให้หน้าแปลระหว่างเล่นอ่านง่าย
 

@@ -13,6 +13,9 @@ from .research import fetch_source, source_url
 from .task import BackgroundTask
 
 
+MANUAL_NOTE = 'เขียนเอง'
+
+
 class LibraryPanel(QWidget):
     busy = Signal(bool)
 
@@ -30,43 +33,43 @@ class LibraryPanel(QWidget):
 
         layout = QVBoxLayout(self)
         self.url = QLineEdit()
-        self.url.setPlaceholderText('Public introductory source URL (optional)')
-        self.fetch = QPushButton('Read source')
+        self.url.setPlaceholderText('URL แหล่งข้อมูลสาธารณะเกี่ยวกับเกม (ไม่บังคับ)')
+        self.fetch = QPushButton('อ่านแหล่งข้อมูล')
         self.fetch.clicked.connect(self.read_source)
         row = QHBoxLayout()
         row.addWidget(self.url, 1)
         row.addWidget(self.fetch)
         layout.addLayout(row)
-        self.permission = QCheckBox('I may use this public introductory source')
+        self.permission = QCheckBox('ฉันมีสิทธิ์ใช้ข้อมูลสาธารณะจากแหล่งนี้')
         layout.addWidget(self.permission)
         self.excerpt = QPlainTextEdit()
         self.excerpt.setReadOnly(True)
-        self.excerpt.setPlaceholderText('Public source preview')
+        self.excerpt.setPlaceholderText('ตัวอย่างเนื้อหาจากแหล่งข้อมูล')
         self.excerpt.setMaximumHeight(92)
         layout.addWidget(self.excerpt)
-        self.draft = QPushButton('Draft notes with Ollama')
+        self.draft = QPushButton('ให้โมเดลสรุปเป็นโน้ต')
         self.draft.clicked.connect(self.draft_notes)
         layout.addWidget(self.draft, alignment=Qt.AlignmentFlag.AlignLeft)
         self.note = QPlainTextEdit()
-        self.note.setPlaceholderText('Write or edit a short introductory note on each line.')
+        self.note.setPlaceholderText('เขียนหรือแก้โน้ตสั้นๆ บรรทัดละหนึ่งเรื่อง เช่น ชื่อสถานที่ ฝ่าย หรือคำเฉพาะ')
         self.note.setMaximumHeight(90)
         layout.addWidget(self.note)
-        save = QPushButton('Save drafts')
+        save = QPushButton('บันทึกเป็นร่าง')
         save.clicked.connect(self.stage_notes)
         layout.addWidget(save, alignment=Qt.AlignmentFlag.AlignLeft)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(['Note', 'Source', 'Date', 'Status'])
+        self.table.setHorizontalHeaderLabels(['โน้ต', 'แหล่งที่มา', 'วันที่', 'สถานะ'])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         layout.addWidget(self.table, 1)
         actions = QHBoxLayout()
-        approve = QPushButton('Approve as intro reference')
+        approve = QPushButton('อนุมัติให้ใช้ตอนแปล')
         approve.clicked.connect(self.approve_selected)
-        edit = QPushButton('Copy selected note to editor')
+        edit = QPushButton('คัดลอกไปแก้')
         edit.clicked.connect(self.copy_selected)
-        remove = QPushButton('Delete note')
+        remove = QPushButton('ลบโน้ต')
         remove.clicked.connect(self.delete_selected)
         for button in (approve, edit, remove):
             actions.addWidget(button)
@@ -104,7 +107,7 @@ class LibraryPanel(QWidget):
         if self.worker is not None:
             return
         if not self.permission.isChecked():
-            self.status.setText('Confirm you may use this public introductory source before reading it.')
+            self.status.setText('ติ๊กยืนยันสิทธิ์ใช้แหล่งข้อมูลนี้ก่อนอ่าน')
             return
         url = self.url.text()
         self.source_changed()
@@ -114,13 +117,13 @@ class LibraryPanel(QWidget):
         self.origin, text = result
         self.source_date = date.today().isoformat()
         self.excerpt.setPlainText(text)
-        self.status.setText('Review the source excerpt or ask Ollama to draft short notes.')
+        self.status.setText('ตรวจเนื้อหาด้านบน หรือกดให้โมเดลสรุปเป็นโน้ต')
 
     def draft_notes(self):
         if self.worker is not None or not self.origin:
             return
         if self.note.toPlainText().strip():
-            self.status.setText('Save or clear the existing note before drafting from a source.')
+            self.status.setText('บันทึกหรือล้างโน้ตที่ค้างอยู่ก่อนให้โมเดลสรุปใหม่')
             return
         text = self.excerpt.toPlainText()
         model, game = self.model(), self.game_name
@@ -131,10 +134,10 @@ class LibraryPanel(QWidget):
             self.draft_origin = self.origin
             self.draft_date = self.source_date
             self.note.setPlainText('\n'.join(drafts))
-        self.status.setText('Review the draft notes before saving.' if drafts else 'Ollama returned no suitable introductory notes.')
+        self.status.setText('ตรวจโน้ตที่ได้ก่อนบันทึก' if drafts else 'โมเดลไม่พบข้อมูลพื้นฐานที่เหมาะจะเก็บ')
 
     def start_task(self, operation, callback):
-        self.status.setText('Working…')
+        self.status.setText('กำลังทำงาน…')
         self.setEnabled(False)
         self.worker = BackgroundTask(operation, self)
         self.busy.emit(True)
@@ -161,7 +164,7 @@ class LibraryPanel(QWidget):
             return
         self.note.clear()
         self.refresh()
-        self.status.setText('Drafts saved. Approve an introductory note to use it in translations.')
+        self.status.setText('บันทึกร่างแล้ว กดอนุมัติโน้ตที่ต้องการให้ใช้ตอนแปล')
 
     def refresh(self):
         self.table.setRowCount(0)
@@ -175,7 +178,7 @@ class LibraryPanel(QWidget):
         for note_id, note, url, retrieved, approved in notes:
             row = self.table.rowCount()
             self.table.insertRow(row)
-            for column, value in enumerate((note, url or 'Manual note', retrieved, 'Approved' if approved else 'Draft')):
+            for column, value in enumerate((note, url or MANUAL_NOTE, retrieved, 'อนุมัติแล้ว' if approved else 'ร่าง')):
                 item = QTableWidgetItem(value)
                 item.setToolTip(f'<qt>{escape(value)}</qt>')
                 self.table.setItem(row, column, item)
@@ -191,16 +194,16 @@ class LibraryPanel(QWidget):
         if item is None:
             return
         if self.note.toPlainText().strip():
-            self.status.setText('Save or clear the existing note before copying another one.')
+            self.status.setText('บันทึกหรือล้างโน้ตที่ค้างอยู่ก่อนคัดลอกโน้ตอื่น')
             return
         source = self.table.item(row, 1).text()
-        self.url.setText('' if source == 'Manual note' else source)
-        self.draft_origin = '' if source == 'Manual note' else source
+        self.url.setText('' if source == MANUAL_NOTE else source)
+        self.draft_origin = '' if source == MANUAL_NOTE else source
         self.draft_date = self.table.item(row, 2).text()
         self.note.setPlainText(item.text())
 
     def delete_selected(self):
-        if self.table.currentRow() >= 0 and QMessageBox.question(self, 'Delete note', 'Delete the selected note?') == QMessageBox.StandardButton.Yes:
+        if self.table.currentRow() >= 0 and QMessageBox.question(self, 'ลบโน้ต', 'ลบโน้ตที่เลือกใช่ไหม?') == QMessageBox.StandardButton.Yes:
             self.update_note(self.store.delete)
 
     def update_note(self, operation):

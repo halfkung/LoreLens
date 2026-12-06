@@ -1,16 +1,18 @@
+import sqlite3
 import time
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
-from PySide6.QtCore import Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QRect, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
-    QPushButton, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
 )
 
 from .appearance import ScreenshotPreview
-from .core import LocalClient, prepare_image, render_screenshot
+from .core import LocalClient, read_screenshot, render_screenshot
+from .crop import CropDialog
+from .storage import crop_from_region, region_from_crop
 from .task import BackgroundTask
 
 
@@ -39,10 +41,19 @@ class RehearsalDialog(QDialog):
     reading_ms = 3600
     scene_ms = 4000
 
-    def __init__(self, model, profile, parent=None):
+    def __init__(self, model, profile, parent=None, *, journal=None):
         super().__init__(parent)
         self.model = model
         self.profile = profile
+        self.journal = journal
+        self.region = None
+        if journal is not None:
+            try:
+                self.region = journal.subtitle_region(profile['id'])
+            except sqlite3.Error:
+                self.region = None
+        self.current_original = None
+        self.current_crop = None
         self.frames = demo_frames()
         self.index = -1
         self.generation = 0
@@ -64,20 +75,15 @@ class RehearsalDialog(QDialog):
         layout.addWidget(heading)
         self.description = QLabel(f'{profile["name"]}  ·  {model}  ·  ซับไทยแสดงในหน้าต่างนี้')
         layout.addWidget(self.description)
-        self.stage = QWidget()
-        stack = QGridLayout(self.stage)
-        stack.setContentsMargins(0, 0, 0, 0)
         self.preview = ScreenshotPreview()
-        stack.addWidget(self.preview, 0, 0)
-        self.caption = QLabel()
+        self.caption = QLabel(self.preview)
         self.caption.setWordWrap(True)
         self.caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.caption.setTextFormat(Qt.TextFormat.PlainText)
         self.caption.setStyleSheet('background: #101622; color: white; font: 600 20px "Segoe UI";'
                                   'padding: 8px 16px; border: 1px solid #748ba8; border-radius: 7px;')
-        stack.addWidget(self.caption, 0, 0, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter)
         self.caption.hide()
-        layout.addWidget(self.stage, 1)
+        layout.addWidget(self.preview, 1)
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -86,6 +92,11 @@ class RehearsalDialog(QDialog):
         self.files = QPushButton('เลือกชุดภาพ…')
         self.files.clicked.connect(self.choose_files)
         controls.addWidget(self.files)
+        self.choose_region = QPushButton('เลือกบริเวณซับ')
+        self.choose_region.setToolTip('ลากกรอบรอบซับในภาพนี้ แอปจะส่งเฉพาะบริเวณนี้ไปแปลและจำไว้ตามเกม')
+        self.choose_region.setEnabled(False)
+        self.choose_region.clicked.connect(self.edit_region)
+        controls.addWidget(self.choose_region)
         self.pace = QComboBox()
         self.pace.setAccessibleName('จังหวะเปลี่ยนภาพ')
         self.pace.addItems(['รอให้อ่านซับก่อน', 'เปลี่ยนภาพทุก 4 วินาที'])
@@ -103,7 +114,34 @@ class RehearsalDialog(QDialog):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.caption.setFixedWidth(max(1, round(self.stage.width() * 0.78)))
+        self.place_caption()
+
+    def image_rect(self):
+        area = self.preview.contentsRect()
+        if self.preview.original is None or area.isEmpty():
+            return area
+        size = self.preview.original.size().scaled(area.size(), Qt.AspectRatioMode.KeepAspectRatio)
+        return QRect(area.x() + (area.width() - size.width()) // 2,
+                     area.y() + (area.height() - size.height()) // 2, size.width(), size.height())
+
+    def place_caption(self):
+        # Keep the Thai caption above the original subtitle instead of covering it.
+        image = self.image_rect()
+        width = max(1, round(image.width() * 0.78))
+        self.caption.setFixedWidth(width)
+        height = self.caption.heightForWidth(width)
+        if height <= 0:
+            height = self.caption.sizeHint().height()
+        self.caption.resize(QSize(width, height))
+        x = image.x() + (image.width() - width) // 2
+        gap = 8
+        if self.current_crop is not None:
+            top = image.y() + round(self.current_crop[1] * image.height())
+            bottom = image.y() + round(self.current_crop[3] * image.height())
+            y = top - gap - height if top - gap - height >= image.y() else min(bottom + gap, image.bottom() - height)
+        else:
+            y = image.bottom() - height - gap
+        self.caption.move(x, max(image.y(), y))
 
     @Slot()
     def restart(self):
@@ -136,19 +174,32 @@ class RehearsalDialog(QDialog):
         self.index += 1
         self.generation += 1
         self.current_image = None
+        self.current_original = None
+        self.current_crop = None
+        self.choose_region.setEnabled(False)
         self.caption.hide()
         self.caption.clear()
         frame = self.frames[self.index]
         try:
-            self.current_image = prepare_image(frame) if isinstance(frame, Path) else frame
-        except (OSError, ValueError, Image.DecompressionBombError) as error:
+            if isinstance(frame, Path):
+                # The built-in demo frames are always sent whole; saved game frames use the remembered region.
+                original = read_screenshot(frame)
+                display = render_screenshot(original)
+                crop = crop_from_region(self.region, original.size) if self.region else None
+                self.current_image = render_screenshot(original, crop) if crop else display
+                self.current_original = original
+                self.current_crop = self.region if crop else None
+            else:
+                display = self.current_image = frame
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
             self.preview.clear_image()
             self.status.setText(f'เปิดภาพ {self.index + 1} ไม่สำเร็จ · {error}')
             self.timer.start(self.reading_ms)
             return
         pixmap = QPixmap()
-        pixmap.loadFromData(self.current_image)
+        pixmap.loadFromData(display)
         self.preview.set_image(pixmap)
+        self.choose_region.setEnabled(self.current_original is not None)
         self.shown_at = time.monotonic()
         self.status.setText(f'ภาพ {self.index + 1}/{len(self.frames)} · กำลังแปลในเครื่อง…')
         if self.pace.currentIndex() == 1:
@@ -159,8 +210,9 @@ class RehearsalDialog(QDialog):
     def translate_current(self):
         self.active_generation = self.generation
         image = self.current_image
+        model, profile, journal = self.model, self.profile, self.journal
         self.worker = BackgroundTask(lambda: LocalClient().translate_result(
-            self.model, self.profile, image=image), self)
+            model, profile, image=image, journal=journal), self)
         self.worker.ready.connect(self.show_result)
         self.worker.failed.connect(self.show_error)
         self.worker.finished.connect(self.worker_finished)
@@ -177,6 +229,7 @@ class RehearsalDialog(QDialog):
         if result.status != 'no_text':
             self.caption.setText(result.translation)
             self.caption.show()
+            self.place_caption()
         if result.missing_terms:
             message += ' · ควรตรวจคำเฉพาะ'
         self.status.setText(f'ภาพ {self.index + 1}/{len(self.frames)} · {message}')
@@ -210,6 +263,32 @@ class RehearsalDialog(QDialog):
             self.drained.emit()
         elif self.current_image is not None and self.active_generation != self.generation:
             self.translate_current()
+
+    def edit_region(self):
+        if self.current_original is None:
+            return
+        self.timer.stop()
+        preview = QPixmap()
+        preview.loadFromData(render_screenshot(self.current_original))
+        previous = crop_from_region(self.region, self.current_original.size) if self.region else None
+        dialog = CropDialog(self, preview, self.current_original.size, previous,
+                            'ลากกรอบรอบซับในภาพนี้ ภาพอื่นในชุดและหน้าแปลของเกมนี้จะใช้บริเวณเดียวกัน')
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        crop = dialog.crop
+        dialog.deleteLater()
+        if self.ended:
+            return
+        if accepted:
+            region = None if crop is None else region_from_crop(crop, self.current_original.size)
+            if self.journal is not None:
+                try:
+                    self.journal.set_subtitle_region(self.profile['id'], region)
+                except (ValueError, sqlite3.Error) as error:
+                    self.status.setText(f'จำบริเวณซับไม่สำเร็จ · {error}')
+                    return
+            self.region = region
+        self.index -= 1
+        self.advance()
 
     @Slot()
     def stop(self):

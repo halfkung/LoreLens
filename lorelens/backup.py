@@ -21,9 +21,9 @@ def backup_database(source, destination):
 
     with closing(sqlite3.connect(f'{source.resolve().as_uri()}?mode=ro', uri=True)) as database:
         tables = {row[0] for row in database.execute('''SELECT name FROM sqlite_schema
-            WHERE type='table' AND name IN ('journal', 'glossary')''')}
-        if tables != {'journal', 'glossary'}:
-            raise ValueError('This file is not a LoreLens database.')
+            WHERE type='table' AND name IN ('glossary', 'preferences')''')}
+        if tables != {'glossary', 'preferences'}:
+            raise ValueError('ไฟล์นี้ไม่ใช่ฐานข้อมูลของ LoreLens')
         if any(destination.with_name(destination.name + suffix).exists() for suffix in ('-wal', '-shm', '-journal')):
             raise FileExistsError('SQLite files already exist beside the destination.')
         with destination.open('xb'):

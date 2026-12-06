@@ -149,3 +149,24 @@
 - Real local `gemma4:e2b` ran on the four built-in synthetic frames through the actual dialog with the offscreen Qt platform on 2026-12-06. In wait-for-reading mode, captions appeared 0.97–1.19 s after each frame once the model was warm. The cold first request took 11.2 s. With 4-second scene changes, all three captions appeared within 1.02 s, leaving about 3 s of reading time, and the blank frame showed nothing. With 0.3-second scene changes, faster than inference, no caption appeared and the summary reported all four frames as missed. No old caption appeared on a later frame in any of the three runs. These are single-run timings on the development host.
 - The user's own run of two AION 2 opening frames, shown in a screenshot, kept `Bulwark` in the Thai caption. Their image files were not available for this verification, so the real-frame timed rehearsal and the 30-segment set planned in the roadmap remain open.
 - `python -m unittest discover -s tests -v` passed 68 tests and `python -m compileall -q lorelens tests` passed. Rehearsal tests cover keeping only the latest frame, blank and error handling, closing during inference, missing files and the summary counts.
+
+## 2026-12-06 user-directed simplification
+
+### Memory removed
+
+- At the user's direction, LoreLens no longer keeps dialogue history or story progress. The Journal tab, session field, session-context option, review/save/clear controls, story events, event drafting and the reviewed-result cache were removed. Each request now contains only the current text or image, the game profile's introductory facts, the game glossary and approved notes from the game library. `lorelens/story.py` and `lorelens/journal_panel.py` were deleted.
+- Existing `journal` and `story_events` rows in an older SQLite file are left in place but are no longer read or written. A full backup still copies the whole file. The backup and restore check now looks for the `glossary` and `preferences` tables.
+
+### Remembered subtitle region
+
+- **เลือกบริเวณซับ** stores the selected area per game as fractions of the image size. Later saved screenshots of that game are cropped to it automatically before inference, and **ใช้ภาพเต็ม** clears it. The rehearsal window has the same control, crops user-selected frames to the region and places the Thai caption above the original subtitle. Built-in demo frames are always sent whole.
+- A web review of PC screen translators on 2026-12-06 found that the common pattern is a user-drawn capture rectangle kept small to avoid HUD text and reduce processing. [Translumo](https://github.com/danily07/translumo) sets its capture area with a drawn rectangle, and [LunaTranslator's OCR guide](https://gitcode.com/GitHub_Trending/lu/LunaTranslator/blob/65051f452620499a16ee9e6d20dca94b15ce566e/docs/en/gooduse/gooduseocr.md) binds the OCR region to the game window. This informed the design; LoreLens still works only on saved files.
+- Native Windows run with real local `gemma4:e2b` on 2026-12-06, using two synthetic 1920×1080 frames with menu text at the top and a subtitle near the bottom, in isolated application data. Full frame: 1.48 s. After selecting the region, the same frame took 1.50 s and the transcript contained only the subtitle. The second frame was cropped automatically and translated in 1.59 s, keeping `Bulwark`, `Daeva` and `Balaur`. In rehearsal the Thai caption appeared above the original subtitle. These are single-run timings.
+
+### Thai interface
+
+- Status messages, dialogs, the game library, settings, game picker, subtitle-region dialog, glossary editor and user-facing Ollama, research and storage errors are now in Thai. A few English technical terms remain in parentheses inside error messages.
+
+### Verification
+
+- `python -m unittest discover -s tests -v` passed 63 tests and `python -m compileall -q lorelens tests` passed. Tests cover per-game region storage and resolution scaling, automatic cropping of the next frame, region isolation between games, rehearsal cropping and caption placement, demo frames ignoring the region, and requests carrying no dialogue history.

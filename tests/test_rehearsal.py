@@ -35,7 +35,7 @@ class TestRehearsal(unittest.TestCase):
         pending = threading.Event()
         calls = []
 
-        def translate(model, profile, image):
+        def translate(model, profile, image, **kwargs):
             calls.append(image)
             if len(calls) == 1:
                 pending.wait(2)
@@ -132,3 +132,58 @@ class TestRehearsal(unittest.TestCase):
         self.assertIn('ซับขึ้นทัน 0/4 ภาพ', self.dialog.status.text())
         self.assertIn('ไม่ทันหรือเปิดไม่ได้ 4', self.dialog.status.text())
         self.assertTrue(self.dialog.caption.isHidden())
+
+    def test_saved_region_crops_user_frames_and_caption_sits_above_it(self):
+        from PIL import Image
+        import io
+        from lorelens.core import Journal
+        from lorelens.crop import CropDialog
+        with tempfile.TemporaryDirectory() as directory:
+            journal = Journal(Path(directory) / 'j.db')
+            journal.set_subtitle_region('aion2', (0.25, 0.8, 0.75, 0.95))
+            frame = Path(directory) / 'frame.png'
+            Image.new('RGB', (1600, 900), 'gray').save(frame)
+            dialog = RehearsalDialog('gemma4:e2b', load_profile(), journal=journal)
+            dialog.resize(860, 540)
+            dialog.show()
+            self.addCleanup(dialog.deleteLater)
+            self.addCleanup(dialog.reject)
+            dialog.frames = [frame, frame]
+            images = []
+
+            def translate(model, profile, image, journal):
+                images.append(image)
+                return TranslationResult('Hold the line.', 'ยึดแนวไว้')
+
+            with patch.object(LocalClient, 'translate_result', side_effect=translate):
+                dialog.restart()
+                deadline = time.monotonic() + 5
+                while dialog.worker is not None and time.monotonic() < deadline:
+                    QTest.qWait(10)
+                with Image.open(io.BytesIO(images[0])) as sent:
+                    self.assertEqual(sent.size, (800, 135))
+                image = dialog.image_rect()
+                region_top = image.y() + round(0.8 * image.height())
+                self.assertLessEqual(dialog.caption.geometry().bottom(), region_top)
+                self.assertTrue(dialog.choose_region.isEnabled())
+
+                def full(crop_dialog):
+                    crop_dialog.use_full_image()
+                    return crop_dialog.result()
+
+                with patch.object(CropDialog, 'exec', new=full):
+                    dialog.choose_region.click()
+                while dialog.worker is not None and time.monotonic() < deadline:
+                    QTest.qWait(10)
+                with Image.open(io.BytesIO(images[-1])) as sent:
+                    self.assertEqual(sent.size, (1600, 900))
+            self.assertIsNone(journal.subtitle_region('aion2'))
+
+    def test_demo_frames_ignore_saved_region(self):
+        self.assertFalse(self.dialog.choose_region.isEnabled())
+        with patch.object(LocalClient, 'translate_result', return_value=TranslationResult('a', 'ก')):
+            self.dialog.region = (0.0, 0.0, 0.1, 0.1)
+            self.dialog.restart()
+            self.wait_for(lambda: self.dialog.worker is None)
+        self.assertIs(self.dialog.current_image, self.dialog.frames[0])
+        self.assertFalse(self.dialog.choose_region.isEnabled())

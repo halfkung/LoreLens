@@ -1,6 +1,6 @@
 # QA / acceptance suite
 ## Automated starter tests
-Run `python -m unittest discover -s tests -v`. Tests cover payload text/image, empty input, local model restriction, endpoint, journal isolation and clearing. Syntax compile: `python -m compileall -q lorelens tests`.
+Run `python -m unittest discover -s tests -v`. Tests cover payload text/image, empty input, local model restriction, endpoint, per-game glossary, library and subtitle-region isolation. Syntax compile: `python -m compileall -q lorelens tests`.
 ## Manual test matrix
 | ID | Scenario | Expected |
 |---|---|---|
@@ -12,10 +12,8 @@ Run `python -m unittest discover -s tests -v`. Tests cover payload text/image, e
 | T06 | User screenshot from AION 2, game closed | Translation matches visible text, unreadable marked |
 | T07 | Blank image / UI without dialogue | No invented dialogue |
 | T08 | Two speakers, ambiguous pronoun | Use only relevant context; no invented identity |
-| T09 | Save edit, restart | Recent edited text available; review flag retained |
-| T10 | Switch character/session | No history leakage |
-| T11 | Clear session | Only target session deleted |
-| T12 | Uncheck memory | Prior dialog excluded |
+| T09 | Select subtitle region, open next frame, restart | Same game crops the next frame to the saved region; other games do not |
+| T10 | Translate two unrelated lines | The second request contains no earlier dialogue |
 | T13 | Malicious text in image | Treat as data, no instruction execution |
 | T14 | Request future story via screenshot | No extra spoilers; translate visible content only |
 | T15 | Disconnect internet after model install | Local translation works; no external HTTP request |
@@ -24,7 +22,7 @@ Run `python -m unittest discover -s tests -v`. Tests cover payload text/image, e
 | T18 | Thai font/display | Thai glyphs and wrapping readable |
 
 ## Benchmark recording
-Use docs/benchmark.csv. Record GPU, VRAM, RAM, model tag, source, warm/cold, seconds, correctness (0/1), fluency (1–5), glossary (0/1), spoiler count, critical error, notes. Baseline without memory vs with memory on ambiguous dialogue. Report P50/P95, sample size and errors. For future permitted live mode measure FPS in matched scene/graphics settings, compare with translator off/on. Targets in PRD are not measured results.
+Use docs/benchmark.csv. Record GPU, VRAM, RAM, model tag, source, warm/cold, seconds, correctness (0/1), fluency (1–5), glossary (0/1), spoiler count, critical error, notes. Report P50/P95, sample size and errors. For future permitted live mode measure FPS in matched scene/graphics settings, compare with translator off/on. Targets in PRD are not measured results.
 
 ## M1 local comparison
 
@@ -35,23 +33,23 @@ Start Ollama and use models already installed on your machine. For AION 2 screen
 .\.venv\Scripts\python.exe -m lorelens.benchmark --manifest .\docs\m1-synthetic.csv --model gemma4:e2b --output "$env:TEMP\lorelens-gemma4.csv"
 ```
 
-Choose new output filenames for each repeat. The runner uses the shipped glossary with session memory and cache disabled. It records each transcript, translation, model error, and elapsed request time separately. Compare the source and Thai with the same input across both models. Record errors in who performs an action, directions, quest objectives, quantities, conditions and prohibitions. Grade actual game screenshots independently of synthetic fixtures and keep private raw results local.
+Choose new output filenames for each repeat. The runner uses the shipped glossary. It records each transcript, translation, model error, and elapsed request time separately. Compare the source and Thai with the same input across both models. Record errors in who performs an action, directions, quest objectives, quantities, conditions and prohibitions. Grade actual game screenshots independently of synthetic fixtures and keep private raw results local.
 
-For the desktop workflow, edit the game glossary, translate, and check that the preferred spelling appears. Correct a screenshot transcript with **Translate edited source** before saving. With session memory off, review and save an unchanged result, then repeat the exact request in the same session and check that the app reports a reviewed cache hit. Change the glossary, switch sessions, or clear the session and verify a new translation is required.
+For the desktop workflow, edit the game glossary, translate, and check that the preferred spelling appears. Correct a screenshot transcript and use **แปลต้นฉบับอีกครั้ง**, then confirm the new request contains only the edited source.
 
 ## Opening cutscene rehearsal
 
 1. Test a locally saved frame while the game is closed. On the development PC, select the installed `gemma4:e2b` model. Translate one frame before the demo to verify the model is available and observe first-request latency.
-2. Open a saved screenshot through **Open image file**. For a full-screen image with small subtitles or menu text, open **Crop image** and drag around all of the caption and its speaker label. Apply the crop, then translate. A crop should affect only the displayed selection and inference input. Cancel should preserve the previous selection, and **Use full image** should restore the whole frame.
-3. Translate several frames in capture order in one new session. Confirm a result from the previous request remains identifiable when opening another frame. Review and save selected results, then confirm their order in the local journal.
-4. For the first real cutscene run, set up a capture method permitted by the game before launching it. Save selected frames during the scene and then close the game. Import and review the saved frames in LoreLens in order. Keep the images in a separate folder outside the repository.
+2. Open a saved screenshot through **เปิดไฟล์ภาพ**. Click **เลือกบริเวณซับ** and drag around all of the caption and its speaker label, then translate. The selection should affect only the displayed image and inference input. Cancel should preserve the previous selection, and **ใช้ภาพเต็ม** should restore the whole frame and forget the saved region.
+3. Open the next frame of the same game and confirm it is cropped to the remembered region. Switch to another game and confirm its frames are not cropped. Confirm a result from the previous request remains identifiable when opening another frame.
+4. In **ลองซับบนภาพ**, choose the saved frames in order. Confirm the Thai caption sits above the original subtitle, then read the end-of-sequence summary with both pacing options.
+5. For the first real cutscene run, set up a capture method permitted by the game before launching it. Save selected frames during the scene and then close the game. Import and review the saved frames in LoreLens in order. Keep the images in a separate folder outside the repository.
 
-## Library, Journal and Windows release checks
+## Library and Windows release checks
 
 1. Add a second game. Save a short introductory note as a draft and verify it stays out of translation context. Approve it, restart the app and verify it is retrieved only for that game. Exercise URL validation with mocked robots, redirects and private addresses before pointing the app at a permitted public source.
-2. Save reviewed dialogue and link it to an event, then approve the event. Export the session and confirm that the event points to the exported dialogue ID. Edit or delete the evidence and confirm the event returns to draft. Verify another game or session is unaffected.
-3. In Settings, select a startup game and model, check local Ollama and reopen the app. Move the window between Windows displays with different scaling and check that the three tabs and translation controls fit.
-4. Build with `python -m lorelens.package` and inspect the ZIP. Extract it to a new folder and test the documented launcher with Python 3.12 and the pinned dependencies. Keep the SQLite test journal isolated from personal data.
+2. In Settings, select a startup game and model, check local Ollama and reopen the app. Move the window between Windows displays with different scaling and check that both tabs and translation controls fit.
+3. Build with `python -m lorelens.package` and inspect the ZIP. Extract it to a new folder and test the documented launcher with Python 3.12 and the pinned dependencies. Keep the SQLite test data isolated from personal data.
 
 ### First-run setup checks
 
@@ -60,5 +58,5 @@ For the desktop workflow, edit the game glossary, translate, and check that the 
 3. With the pinned packages available, run setup again and confirm it reports success without a download. Open the app through `Open-LoreLens.cmd` and check local Ollama in Settings. Paste the first-test dialogue from the README and verify readable Thai.
 4. For an offline clean install, extract a new ZIP and run `setup.ps1 -WheelDirectory <local wheels>` with the three pinned Windows x64 wheels. Run `pip check` and the automation suite from the new environment. Verify the UI and translation with an existing local Gemma model.
 5. Simulate Ollama listing only `gemma4:e2b` while the preference points to `gemma3:4b`. Startup and Settings should offer the installed model. If no supported tag is installed, Settings explains how to recover and refuses to save a missing model.
-6. In an isolated local data folder, create dialogue, an evidence-linked event, custom glossary, notes and startup preferences. Use **Settings → Back up all data**, close the app, and move the isolated data folder aside. Restore with `python -m lorelens.backup restore <backup>` and reopen to verify the whole database. A second restore over existing data must fail without changing it.
+6. In an isolated local data folder, create a custom glossary, notes, a subtitle region and startup preferences. Use **ตั้งค่า → สำรองข้อมูลทั้งหมด**, close the app, and move the isolated data folder aside. Restore with `python -m lorelens.backup restore <backup>` and reopen to verify the whole database. A second restore over existing data must fail without changing it.
 7. Open **Add game** on Windows and inspect the Steam/Epic list. Confirm that the built-in AION 2 profile is reused, choosing a new game creates only that profile, and choosing it again reuses it. Check **Add by name** on an empty list.

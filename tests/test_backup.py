@@ -16,28 +16,21 @@ class TestBackup(unittest.TestCase):
 
     def test_full_snapshot_restores_all_local_data(self):
         game = self.journal.library.add_game('Ember Roads')
-        self.journal.add(game, 'intro', 'Wait for Mira.', 'รอมิร่า', True)
-        self.journal.add('aion2', 'intro', 'Wait for the guard.', 'รอยาม', True)
         self.journal.set_glossary(game, {'Mira': 'มิร่า'})
+        self.journal.set_subtitle_region(game, (0.1, 0.8, 0.9, 0.95))
         self.journal.save_preferences({'game': game, 'model': 'gemma4:e2b'})
         self.journal.library.add_notes(game, ['Mira is a scout.'], '', '2026-12-06')
         note_id = self.journal.library.notes(game)[0][0]
         self.journal.library.approve(game, note_id)
-        entry_id = self.journal.story.entries(game, 'intro')[0]['id']
-        event_id = self.journal.story.save_event(game, 'intro', 'รอมิร่า', [entry_id])
-        self.journal.story.approve(game, 'intro', event_id)
 
         backup_database(self.source, self.snapshot)
-        self.journal.clear(game, 'intro')
+        self.journal.set_glossary(game, {})
         recovered = Journal(backup_database(self.snapshot, self.directory / 'recovered.sqlite3'))
-        self.assertEqual(recovered.preferences(), {'game': game, 'model': 'gemma4:e2b'})
+        self.assertEqual(recovered.preferences()['model'], 'gemma4:e2b')
+        self.assertEqual(recovered.subtitle_region(game), (0.1, 0.8, 0.9, 0.95))
         self.assertEqual(recovered.library.games(), [(game, 'Ember Roads')])
         self.assertEqual(recovered.library.notes(game)[0][1], 'Mira is a scout.')
         self.assertEqual(recovered.glossary(game, {}), {'Mira': 'มิร่า'})
-        self.assertEqual(recovered.story.approved_summaries(game, 'intro'), ['รอมิร่า'])
-        self.assertEqual(recovered.story.events(game, 'intro')[0]['evidence'], [entry_id])
-        self.assertEqual(recovered.recent('aion2', 'intro')[0]['source'], 'Wait for the guard.')
-        self.assertEqual(recovered.recent(game, 'other'), [])
 
     def test_existing_destination_is_never_overwritten(self):
         self.snapshot.write_bytes(b'keep this file')

@@ -35,7 +35,7 @@ class LibraryStore:
     def add_game(self, name):
         name = name.strip()
         if not 1 <= len(name) <= 80 or name.casefold() == 'aion 2':
-            raise ValueError('Use a unique game name of up to 80 characters.')
+            raise ValueError('ใช้ชื่อเกมที่ไม่ซ้ำ ยาวไม่เกิน 80 ตัวอักษร')
         game = uuid4().hex
         with self.connect() as connection:
             connection.execute('INSERT INTO games(id, name) VALUES (?, ?)', (game, name))
@@ -44,7 +44,7 @@ class LibraryStore:
     def add_notes(self, game, notes, url, retrieved):
         notes = [note.strip() for note in notes]
         if not notes or any(not 1 <= len(note) <= 300 for note in notes):
-            raise ValueError('Keep each source note between 1 and 300 characters.')
+            raise ValueError('โน้ตแต่ละบรรทัดต้องยาว 1–300 ตัวอักษร')
         with self.connect() as connection:
             connection.executemany('INSERT INTO knowledge(game, note, url, retrieved) VALUES (?, ?, ?, ?)',
                                    ((game, note, url, retrieved) for note in notes))

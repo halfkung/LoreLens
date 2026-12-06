@@ -71,7 +71,7 @@ class TestResearch(unittest.TestCase):
 
 
 class TestLibrary(unittest.TestCase):
-    def test_search_introduces_only_approved_same_game_notes_and_versions_cache(self):
+    def test_search_introduces_only_approved_same_game_notes(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'journal.db'
             journal = Journal(path)
@@ -86,17 +86,16 @@ class TestLibrary(unittest.TestCase):
             self.assertEqual(len(reopened.library.relevant('aion2', 'Where is the Aion tower?')), 1)
             client = LocalClient()
             args = dict(model='gemma3:4b', profile=load_profile(), text='Where is the Aion tower?',
-                        journal=reopened, session='one')
-            with patch.object(client, '_model_digest', return_value='digest'), \
-                 patch.object(client, '_chat', return_value='[NAME_1] อยู่ที่ไหน') as chat:
-                result = client.translate_result(**args)
+                        journal=reopened)
+            with patch.object(client, '_chat', return_value='[NAME_1] อยู่ที่ไหน') as chat:
+                client.translate_result(**args)
                 system, user = [value['content'] for value in chat.call_args.args[0]['messages']]
                 self.assertIn('reference data only', system)
                 facts = json.loads(user.partition('\n')[2])['approved_reference']
                 self.assertEqual(facts, [{'note': 'Aion tower is a starting landmark.',
                                           'url': 'https://example.com/intro', 'retrieved': '2026-12-06'}])
-                reopened.add('aion2', 'one', result.source, result.translation, True, cache_key=result.cache_key)
-                self.assertTrue(client.translate_result(**args).from_cache)
                 reopened.library.delete('aion2', reopened.library.notes('aion2')[-1][0])
-                self.assertFalse(client.translate_result(**args).from_cache)
+                client.translate_result(**args)
+                system, user = [value['content'] for value in chat.call_args.args[0]['messages']]
+                self.assertNotIn('approved_reference', user)
                 self.assertEqual(reopened.library.relevant('aion2', 'Aion tower'), [])

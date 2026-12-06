@@ -10,9 +10,10 @@ from urllib.error import HTTPError, URLError
 from PIL import Image
 
 from lorelens.core import (
-    BASE, NO_TEXT, PROMPT_BYTES, PROMPT_VERSION, UNCLEAR, Journal, LocalClient, load_profile, payload, protect_glossary,
+    BASE, NO_TEXT, PROMPT_BYTES, UNCLEAR, Journal, LocalClient, load_profile, payload, protect_glossary,
     read_screenshot, render_screenshot,
 )
+from lorelens.storage import crop_from_region, region_from_crop
 
 class TestCore(unittest.TestCase):
     def test_screenshot_crop_uses_original_pixels_and_validates_bounds(self):
@@ -24,7 +25,7 @@ class TestCore(unittest.TestCase):
         with Image.open(io.BytesIO(render_screenshot(image, crop))) as selected:
             self.assertEqual(selected.size, (1400, 200))
             self.assertEqual(selected.getpixel((0, 0)), (255, 255, 255))
-        with self.assertRaisesRegex(ValueError, 'inside the screenshot'):
+        with self.assertRaisesRegex(ValueError, 'บริเวณที่อยู่ในภาพ'):
             render_screenshot(image, (-1, 0, 90, 90))
         self.assertEqual(image.size, (2560, 1440))
 
@@ -56,20 +57,18 @@ class TestCore(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'context limit'):
             payload('gemma3:4b', load_profile(), text='ก' * PROMPT_BYTES)
 
-    def test_prompt_limits_history_and_keeps_relevant_glossary(self):
+    def test_prompt_has_no_dialogue_memory_and_keeps_relevant_glossary(self):
         profile = load_profile()
         profile['glossary'] = {'Daeva': 'ผู้พิทักษ์', 'Aion': 'Aion', 'Elyos': 'Elyos'}
-        history = [{'source': 'Old ' + 'z' * PROMPT_BYTES, 'translation': 'เก่า', 'user_verified': True},
-                   {'source': 'Unverified', 'translation': 'ไม่ทราบ', 'user_verified': False},
-                   {'source': 'Recent', 'translation': 'ล่าสุด', 'user_verified': True}]
         protected, markers = protect_glossary('Meet the Daeva from Aionic.', profile['glossary'])
-        request = payload('gemma3:4b', profile, text=protected, history=history)
+        request = payload('gemma3:4b', profile, text=protected)
         system, user = [message['content'] for message in request['messages']]
         self.assertLessEqual(len((system + user).encode('utf-8')), PROMPT_BYTES)
         data = json.loads(user.partition('\n')[2])
         self.assertEqual(data['current_text'], 'Meet the [NAME_1] from Aionic.')
         self.assertEqual(markers, {'[NAME_1]': ('Daeva', 'ผู้พิทักษ์')})
-        self.assertEqual(data['reviewed_dialogue'], [history[-1]])
+        self.assertNotIn('reviewed_dialogue', data)
+        self.assertNotIn('observed_events', data)
 
     def test_glossary_prefers_longer_terms_and_avoids_marker_collisions(self):
         source = 'Captain Mira and MIRA see [NAME_1]. Mira waits.'
@@ -121,31 +120,6 @@ class TestCore(unittest.TestCase):
     def test_cloud_rejected(self):
         with self.assertRaises(ValueError): payload('gemma3:4b-cloud',load_profile(),text='hi')
     def test_local_endpoint(self): self.assertEqual(BASE,'http://127.0.0.1:11434')
-    def test_memory_isolation(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = Path(d) / 'j.db'
-            journal = Journal(path)
-            journal.add('a', 'one', 'hello', 'สวัสดี', True)
-            journal.add('a', 'two', 'other', 'อื่น')
-            journal.add('b', 'one', 'different', 'ต่าง')
-
-            reopened = Journal(path)
-            self.assertEqual(reopened.recent('a', 'one'), [
-                {'source': 'hello', 'translation': 'สวัสดี', 'user_verified': True},
-            ])
-            reopened.clear('a', 'one')
-            self.assertEqual(journal.recent('a', 'one'), [])
-            self.assertEqual(journal.recent('a', 'two')[0]['source'], 'other')
-            self.assertEqual(journal.recent('b', 'one')[0]['source'], 'different')
-
-    def test_recent_memory_limit_and_order(self):
-        with tempfile.TemporaryDirectory() as directory:
-            journal = Journal(Path(directory) / 'j.db')
-            for index in range(8):
-                journal.add('aion2', 'one', str(index), 'คำแปล')
-            self.assertEqual([row['source'] for row in journal.recent('aion2', 'one')],
-                             ['2', '3', '4', '5', '6', '7'])
-
     def test_legacy_journal_migrates_and_glossary_stays_per_game(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'old.db'
@@ -159,10 +133,31 @@ class TestCore(unittest.TestCase):
             journal = Journal(path)
             journal.set_glossary('a', {'Daeva': 'เดวา'})
             reopened = Journal(path)
-            self.assertEqual(reopened.recent('a', 'one')[0]['source'], 'old')
             self.assertEqual(reopened.glossary('a', {'Aion': 'Aion'}), {'Daeva': 'เดวา'})
             self.assertEqual(reopened.glossary('b', {'Aion': 'Aion'}), {'Aion': 'Aion'})
-            self.assertIsNone(reopened.cached('a', 'one', 'old'))
+            connection = sqlite3.connect(path)
+            with connection:
+                rows = connection.execute('SELECT source FROM journal').fetchall()
+            connection.close()
+            self.assertEqual(rows, [('old',)])
+
+    def test_subtitle_region_is_saved_per_game_and_scales_with_resolution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'j.db'
+            journal = Journal(path)
+            region = region_from_crop((480, 900, 1440, 1040), (1920, 1080))
+            journal.set_subtitle_region('aion2', region)
+            reopened = Journal(path)
+            self.assertIsNone(reopened.subtitle_region('other'))
+            saved = reopened.subtitle_region('aion2')
+            self.assertEqual(crop_from_region(saved, (1920, 1080)), (480, 900, 1440, 1040))
+            self.assertEqual(crop_from_region(saved, (3840, 2160)), (960, 1800, 2880, 2080))
+            with self.assertRaises(ValueError):
+                reopened.set_subtitle_region('aion2', (0.5, 0.2, 0.4, 0.9))
+            reopened.set_subtitle_region('aion2', None)
+            self.assertIsNone(reopened.subtitle_region('aion2'))
+            reopened.save_preferences({'region:aion2': 'not,a,region'})
+            self.assertIsNone(reopened.subtitle_region('aion2'))
 
 
 class TestLocalClient(unittest.TestCase):
@@ -202,7 +197,7 @@ class TestLocalClient(unittest.TestCase):
 
     def test_english_translation_is_an_error(self):
         self.client.opener.open.return_value = self.response('This is the story of a scout.')
-        with self.assertRaisesRegex(RuntimeError, 'English instead of Thai'):
+        with self.assertRaisesRegex(RuntimeError, 'ภาษาอังกฤษแทนภาษาไทย'):
             self.translate()
         self.client.opener.open.assert_called_once()
 
@@ -218,7 +213,7 @@ class TestLocalClient(unittest.TestCase):
                 self.client.opener.open.reset_mock()
                 self.client.opener.open.return_value = self.response(marker)
                 result = self.client.translate_result('gemma3:4b', load_profile(), image=b'abc')
-                self.assertEqual((result.status, result.translation, result.cache_key), (status, marker, None))
+                self.assertEqual((result.status, result.translation), (status, marker))
                 self.client.opener.open.assert_called_once()
 
     def test_uniform_image_needs_no_model_inference(self):
@@ -233,58 +228,21 @@ class TestLocalClient(unittest.TestCase):
         self.assertEqual(self.client.translate(model='gemma3:4b', profile=load_profile(), text='Daeva'), 'Daeva')
         self.client.opener.open.assert_called_once()
 
-    def test_cache_requires_review_and_matches_input_context_and_scope(self):
-        profile = load_profile()
+    def test_missing_glossary_terms_and_unclear_text_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
-            journal = Journal(Path(directory) / 'cache.db')
-            with patch.object(self.client, '_model_digest', return_value='digest') as model_digest, \
-                 patch.object(self.client, '_chat', return_value='รอที่นี่') as chat:
-                options = dict(model='gemma3:4b', profile=profile, text='Wait here.', journal=journal, session='one')
-                first = self.client.translate_result(**options)
-                self.assertIsNotNone(first.cache_key)
-                journal.add('aion2', 'one', first.source, first.translation, cache_key=first.cache_key)
-                self.assertFalse(self.client.translate_result(**options).from_cache)
-                journal.add('aion2', 'one', first.source, first.translation, True, cache_key=first.cache_key)
-                chat.reset_mock()
-                self.assertTrue(self.client.translate_result(**options).from_cache)
-                chat.assert_not_called()
-                with patch('lorelens.core.PROMPT_VERSION', PROMPT_VERSION + 1):
-                    self.assertFalse(self.client.translate_result(**options).from_cache)
-
-                for changes in (
-                    {'session': 'two'}, {'profile': {**profile, 'id': 'different'}},
-                    {'profile': {**profile, 'glossary': {'Daeva': 'เดวา'}}},
-                    {'history': [{'source': 'Wait for me.', 'translation': 'รอข้า', 'user_verified': True}]},
-                ):
-                    self.assertFalse(self.client.translate_result(**(options | changes)).from_cache)
-                model_digest.return_value = 'updated-digest'
-                self.assertFalse(self.client.translate_result(**options).from_cache)
-                model_digest.return_value = 'digest'
-                journal.clear('aion2', 'one')
-                self.assertFalse(self.client.translate_result(**options).from_cache)
-
-    def test_missing_glossary_and_unclear_results_cannot_be_cached(self):
-        with tempfile.TemporaryDirectory() as directory:
-            journal = Journal(Path(directory) / 'cache.db')
-            with patch.object(self.client, '_model_digest', return_value='digest'), \
-                 patch.object(self.client, '_chat', return_value='เดวา โปรดรอ'):
-                result = self.client.translate_result('gemma3:4b', load_profile(), text='Daeva, wait.',
-                                                      journal=journal, session='one')
+            journal = Journal(Path(directory) / 'j.db')
+            with patch.object(self.client, '_chat', return_value='เดวา โปรดรอ'):
+                result = self.client.translate_result('gemma3:4b', load_profile(), text='Daeva, wait.', journal=journal)
                 self.assertEqual(result.missing_terms, ('Daeva',))
-                self.assertIsNone(result.cache_key)
-            with patch.object(self.client, '_model_digest', return_value='digest'), \
-                 patch.object(self.client, '_chat', side_effect=[
-                     'Wait [อ่านไม่ชัด]', 'รอ',
-                 ]):
-                result = self.client.translate_result('gemma3:4b', load_profile(), image=b'abc',
-                                                      journal=journal, session='one')
+            with patch.object(self.client, '_chat', side_effect=['Wait [อ่านไม่ชัด]', 'รอ']):
+                result = self.client.translate_result('gemma3:4b', load_profile(), image=b'abc', journal=journal)
                 self.assertIn(UNCLEAR, result.translation)
-                self.assertIsNone(result.cache_key)
+                self.assertEqual(result.status, 'unclear')
 
     def test_missing_model(self):
         body = io.BytesIO(b'{"error":"model not found"}')
         self.client.opener.open.side_effect = HTTPError(f'{BASE}/api/chat', 404, '', {}, body)
-        with self.assertRaisesRegex(RuntimeError, 'could not find gemma3:4b'):
+        with self.assertRaisesRegex(RuntimeError, 'ไม่พบโมเดล gemma3:4b'):
             self.translate()
         self.assertTrue(body.closed)
 

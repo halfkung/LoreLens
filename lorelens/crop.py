@@ -75,20 +75,23 @@ class CropPreview(QGraphicsView):
 
 
 class CropDialog(QDialog):
-    def __init__(self, parent, pixmap, image_size, previous_crop):
+    def __init__(self, parent, pixmap, image_size, previous_crop,
+                 hint='ลากกรอบรอบบริเวณซับ LoreLens จะจำบริเวณนี้ไว้ใช้กับภาพถัดไปของเกมนี้'):
         super().__init__(parent)
-        self.setWindowTitle('Crop imported image')
+        self.setWindowTitle('เลือกบริเวณซับ')
         self.resize(870, 560)
         self.crop = previous_crop
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel('Drag around the subtitles in this image.'))
+        message = QLabel(hint)
+        message.setWordWrap(True)
+        layout.addWidget(message)
         self.preview = CropPreview(pixmap, image_size, previous_crop, self)
         layout.addWidget(self.preview)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.apply = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        self.apply.setText('Use crop')
+        self.apply.setText('ใช้บริเวณนี้')
         self.apply.setEnabled(self.crop is not None)
-        full = buttons.addButton('Use full image', QDialogButtonBox.ButtonRole.ActionRole)
+        full = buttons.addButton('ใช้ภาพเต็ม', QDialogButtonBox.ButtonRole.ActionRole)
         full.clicked.connect(self.use_full_image)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)

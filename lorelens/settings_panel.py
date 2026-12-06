@@ -4,7 +4,7 @@ from datetime import date
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QPlainTextEdit,
+    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QPlainTextEdit,
     QPushButton, QVBoxLayout,
 )
 
@@ -15,7 +15,7 @@ from .task import BackgroundTask
 
 def set_model_choices(combo, available, preferred):
     choices = MODELS if available is None else [model for model in MODELS if model in available]
-    combo.setPlaceholderText('No local model')
+    combo.setPlaceholderText('ไม่พบโมเดล')
     combo.clear()
     combo.addItems(choices)
     if choices:
@@ -27,7 +27,7 @@ class SettingsDialog(QDialog):
 
     def __init__(self, journal, profiles, current, parent, installed_models=None):
         super().__init__(parent)
-        self.setWindowTitle('LoreLens settings and diagnostics')
+        self.setWindowTitle('ตั้งค่าและตรวจระบบ LoreLens')
         self.resize(610, 400)
         self.journal = journal
         self.worker = None
@@ -39,15 +39,12 @@ class SettingsDialog(QDialog):
         self.game.setCurrentIndex(max(0, self.game.findData(current['game'])))
         self.model = QComboBox()
         set_model_choices(self.model, installed_models, current['model'])
-        self.memory = QCheckBox('Use reviewed dialogue and events')
-        self.memory.setChecked(current['memory'] == '1')
-        choices.addRow('Game on startup', self.game)
-        choices.addRow('Model on startup', self.model)
-        choices.addRow('Session context', self.memory)
+        choices.addRow('เกมเมื่อเปิดแอป', self.game)
+        choices.addRow('โมเดลเมื่อเปิดแอป', self.model)
         layout.addLayout(choices)
-        self.check = QPushButton('Check local Ollama')
+        self.check = QPushButton('ตรวจ Ollama ในเครื่อง')
         self.check.clicked.connect(self.diagnose)
-        self.backup_button = QPushButton('Back up all data')
+        self.backup_button = QPushButton('สำรองข้อมูลทั้งหมด')
         self.backup_button.setEnabled(self.journal is not None)
         self.backup_button.clicked.connect(self.save_backup)
         actions = QHBoxLayout()
@@ -69,19 +66,19 @@ class SettingsDialog(QDialog):
             self.journal is not None and self.worker is None and bool(self.model.currentText()))
 
     def details(self):
-        storage = str(self.journal.path) if self.journal is not None else 'Unavailable'
-        return f'Python {sys.version.split()[0]}\nSQLite {sqlite3.sqlite_version}\nJournal {storage}\nOllama {BASE}'
+        storage = str(self.journal.path) if self.journal is not None else 'ใช้งานไม่ได้'
+        return f'Python {sys.version.split()[0]}\nSQLite {sqlite3.sqlite_version}\nไฟล์ข้อมูล {storage}\nOllama {BASE}'
 
     def diagnose(self):
-        self.start_task(lambda: LocalClient().models(), self.show_models, 'Checking installed models…')
+        self.start_task(lambda: LocalClient().models(), self.show_models, 'กำลังตรวจโมเดลที่ติดตั้ง…')
 
     def save_backup(self):
         suggested = f'LoreLens-backup-{date.today().isoformat()}.sqlite3'
-        path, _ = QFileDialog.getSaveFileName(self, 'Back up all LoreLens data', suggested, 'SQLite (*.sqlite3)',
+        path, _ = QFileDialog.getSaveFileName(self, 'สำรองข้อมูล LoreLens ทั้งหมด', suggested, 'SQLite (*.sqlite3)',
                                               options=QFileDialog.Option.DontConfirmOverwrite)
         if not path:
             return
-        self.start_task(lambda: backup_database(self.journal.path, path), self.show_backup, 'Creating full backup…')
+        self.start_task(lambda: backup_database(self.journal.path, path), self.show_backup, 'กำลังสำรองข้อมูล…')
 
     def start_task(self, operation, on_ready, message):
         self.check.setEnabled(False)
@@ -95,14 +92,14 @@ class SettingsDialog(QDialog):
         self.worker.start()
 
     def show_backup(self, path):
-        self.report.setPlainText(f'{self.details()}\nFull backup saved to {path}')
+        self.report.setPlainText(f'{self.details()}\nสำรองข้อมูลไว้ที่ {path}')
 
     def show_models(self, tags):
         installed = [tag for tag in tags if tag in MODELS]
         previous = self.model.currentText()
         set_model_choices(self.model, installed, previous)
-        message = ', '.join(installed) if installed else 'Install a supported Gemma model, then check again.'
-        self.report.setPlainText(f'{self.details()}\nInstalled supported models\n{message}')
+        message = ', '.join(installed) if installed else 'ยังไม่มีโมเดล Gemma ที่รองรับ ติดตั้งแล้วกดตรวจอีกครั้ง'
+        self.report.setPlainText(f'{self.details()}\nโมเดลที่รองรับในเครื่อง\n{message}')
         self.models_found.emit(installed)
 
     def show_error(self, error):
@@ -120,8 +117,7 @@ class SettingsDialog(QDialog):
         if self.journal is None or self.worker is not None or not self.model.currentText():
             return
         try:
-            self.journal.save_preferences({'game': self.game.currentData(), 'model': self.model.currentText(),
-                                           'memory': '1' if self.memory.isChecked() else '0'})
+            self.journal.save_preferences({'game': self.game.currentData(), 'model': self.model.currentText()})
         except sqlite3.Error as error:
             self.show_error(str(error))
             return

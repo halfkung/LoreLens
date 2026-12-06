@@ -2,13 +2,15 @@
 Personal Windows desktop project for AION 2. See [milestone status](docs/STATUS.md) for verification and open issues.
 
 ## What works
-- Import a user-saved PNG/JPEG/WebP screenshot, crop it in LoreLens if needed, or paste text. Translation uses local Ollama with the Gemma vision model.
+- Import a user-saved PNG/JPEG/WebP screenshot or paste text. Translation uses local Ollama with the Gemma vision model.
+- **เลือกบริเวณซับ** once per game. LoreLens remembers the area as a fraction of the image and crops later screenshots of that game automatically, so menus and HUD text stay out of the request. **ใช้ภาพเต็ม** clears it.
 - **Library** lets you switch game profiles, edit a game-specific glossary and review introductory source notes. Approved relevant notes are retrieved locally for translation.
 - **Add game** lists installed games from Steam and Epic on Windows. Select one to use its profile, or choose **Add by name** for games that the list did not find.
-- Editable source transcription and Thai translation. Reviewed results and the session cache are stored in the local SQLite journal.
-- **Journal** lets you reopen and edit dialogue, approve events tied to reviewed evidence and export one session as JSON.
-- **Settings** lets you set the startup game and model, choose whether to use session context and check the local Ollama connection.
-- Localhost-only HTTP client, no cloud API, no game process interaction. Source image is not copied to the journal.
+- Each translation stands alone. LoreLens does not keep dialogue history or story progress; game context comes from the glossary and approved notes in the game library.
+- Editable source transcription and Thai translation. Correct a misread source and translate it again.
+- **ลองซับบนภาพ** plays saved frames in order with the Thai caption above the original subtitle and reports how many captions arrived in time.
+- **Settings** lets you set the startup game and model and check the local Ollama connection.
+- Localhost-only HTTP client, no cloud API, no game process interaction. Screenshots and translations are not stored.
 
 ## เริ่มใช้งานบน Windows
 
@@ -16,7 +18,7 @@ Personal Windows desktop project for AION 2. See [milestone status](docs/STATUS.
 2. เตรียม [Python 3.12 รุ่น 64 บิตพร้อม Windows launcher](https://www.python.org/downloads/windows/) และ [Ollama สำหรับ Windows](https://ollama.com/download/windows) หากมีอยู่แล้วใช้ของเดิมได้
 3. ดับเบิลคลิก **Setup-LoreLens.cmd** ครั้งแรก หากแพ็กเกจ Python ขาดอยู่ โปรแกรมจะถามก่อนดาวน์โหลด
 4. เปิด Ollama จาก Start menu แล้วดับเบิลคลิก **Open-LoreLens.cmd** แอปจะแสดงเฉพาะโมเดล Gemma ที่พบในช่อง **Local model** หากเพิ่งเปิด Ollama หรือเพิ่งเพิ่มโมเดล ให้ไปที่ **Settings → Check local Ollama** เพื่อตรวจอีกครั้ง
-5. พิมพ์หรือวาง `The scout will meet us at the gate.` แล้วกด **Translate locally** สำหรับภาพให้กด **Open image file** เพื่อเลือกไฟล์ที่บันทึกไว้ ใช้ **Crop image** เมื่อต้องการเลือกเฉพาะซับในไฟล์นั้น ตรวจคำแปลกับต้นฉบับก่อนบันทึกลง Journal
+5. พิมพ์หรือวาง `The scout will meet us at the gate.` แล้วกด **แปลเป็นไทย** สำหรับภาพให้กด **เปิดไฟล์ภาพ** แล้วกด **เลือกบริเวณซับ** ลากกรอบรอบซับครั้งเดียว ภาพถัดไปของเกมเดียวกันจะครอบบริเวณนี้ให้อัตโนมัติ
 
 สำหรับฉากในเกม ให้บันทึกภาพด้วยวิธีที่เกมอนุญาต แล้วปิดเกมก่อนเปิดไฟล์ใน LoreLens โหมดจับซับและแสดงคำแปลทับเกมยังอยู่ในแผน
 
@@ -49,19 +51,19 @@ Build the source ZIP with `.\.venv\Scripts\python.exe -m lorelens.package`. The 
 .\.venv\Scripts\python.exe -m lorelens.backup restore 'D:\LoreLens-backup.sqlite3'
 ```
 
-**Export session** ใน Journal ใช้ส่งออกบทพูดและเหตุการณ์ของเซสชันเดียวเป็น JSON หากต้องการย้ายข้อมูลทั้งหมดให้ใช้ไฟล์สำรอง `.sqlite3`
+ไฟล์สำรองเก็บคำศัพท์เกม คลังข้อมูลเกม บริเวณซับ และการตั้งค่า
 
 ## First test
 1. Before playing, test pasted synthetic text: `The scout will meet us at the gate. Do not open it until she arrives.` Verify negation and pronouns.
-2. For an opening cutscene, save the frames you want using a capture method the game permits. Import those files after closing the game. Use one session for the cutscene and open its images in the order they appeared.
-3. Select an installed model, then use **Open image file**. For small subtitles or to exclude menu text, click **Crop image**, drag around the subtitles and use **Use crop**. **Use full image** restores the whole frame. Click **Translate locally** and check the source and Thai. Edit the source and use **Translate edited source** if needed. Tick the review box after checking both fields, then save.
-4. Record latency shown in the app; see docs/QA.md. Journal path: `%LOCALAPPDATA%\LoreLens\journal.sqlite3`. Clear a session in the app or delete the DB while closed to reset all local history.
+2. For an opening cutscene, save the frames you want using a capture method the game permits. Import those files after closing the game. Open the images in the order they appeared, or play them with **ลองซับบนภาพ**.
+3. Select an installed model, then use **เปิดไฟล์ภาพ**. Click **เลือกบริเวณซับ**, drag around the subtitles and speaker label, and choose **ใช้บริเวณนี้**. The next screenshot of the same game uses that area. **ใช้ภาพเต็ม** forgets it. Click **แปลเป็นไทย** and check the source and Thai. Edit the source and use **แปลต้นฉบับอีกครั้ง** if the model misread it.
+4. Record latency shown in the app; see docs/QA.md. Local data path: `%LOCALAPPDATA%\LoreLens\journal.sqlite3`. Delete it while LoreLens is closed to reset the glossary, game library and settings.
 
 ## Codex handoff
 Open this folder in VS Code or Codex. Read [AGENTS.md](AGENTS.md), [the roadmap](docs/ROADMAP.md) and [the current milestone status](docs/STATUS.md) before making changes.
 
 ## Status / known limitations
-See [verification results](docs/STATUS.md) and the [local benchmark workflow](docs/QA.md). Review the model's source transcription, warnings and Thai before saving. The journal stores selected results and the game profile contains only a small set of introductory facts.
+See [verification results](docs/STATUS.md) and the [local benchmark workflow](docs/QA.md). Review the model's source transcription and warnings. The game profile contains only a small set of introductory facts.
 
 ## Game policy
 Check https://www.plaync.com/policy/operation/aion2global/en and https://help.plaync.com/faq/aion2global/view?faqNo=7164. Unauthorized programs can lead to sanctions. There is no verified blanket permission for overlays/capture. Keep live modes disabled until the relevant regional operator confirms permitted use. Do not bypass protection. Personal use does not remove terms or copyright obligations. Store only needed source notes and user-provided materials; do not distribute game assets.

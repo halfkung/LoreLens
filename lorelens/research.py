@@ -22,25 +22,25 @@ def _public(address):
 def source_url(value):
     value = value.strip()
     if any(char.isspace() or ord(char) < 32 for char in value) or '\\' in value:
-        raise ValueError('Enter a valid public HTTP or HTTPS URL.')
+        raise ValueError('ใส่ URL แบบ HTTP หรือ HTTPS ที่ถูกต้อง')
     parts = urlsplit(value)
     if parts.scheme not in ('http', 'https') or not parts.hostname or parts.username is not None:
-        raise ValueError('Use a public HTTP or HTTPS URL without sign-in details.')
+        raise ValueError('ใช้ URL สาธารณะแบบ HTTP หรือ HTTPS ที่ไม่มีข้อมูลล็อกอิน')
     allowed_port = 443 if parts.scheme == 'https' else 80
     if parts.port is not None and parts.port != allowed_port:
-        raise ValueError('Use the standard HTTP or HTTPS port.')
+        raise ValueError('ใช้พอร์ตมาตรฐานของ HTTP หรือ HTTPS')
     host = parts.hostname.rstrip('.').lower()
     if not host or '%' in host or host == 'localhost' or host.endswith(('.localhost', '.local')):
-        raise ValueError('Local addresses are blocked.')
+        raise ValueError('ไม่อนุญาตที่อยู่ภายในเครื่องหรือเครือข่าย')
     try:
         ipaddress.ip_address(host)
     except ValueError:
         host = host.encode('idna').decode('ascii')
         if '.' not in host or not _domain_labels_valid(host):
-            raise ValueError('Use a public domain name.')
+            raise ValueError('ใช้ชื่อโดเมนสาธารณะ')
     else:
         if not _public(host):
-            raise ValueError('Private or special-use addresses are blocked.')
+            raise ValueError('ไม่อนุญาตที่อยู่ส่วนตัวหรือที่อยู่พิเศษ (private or special-use)')
         if ':' in host:
             host = f'[{host}]'
     return parts._replace(netloc=host, fragment='').geturl()
@@ -63,7 +63,7 @@ def _read_url(url):
     port = 443 if parts.scheme == 'https' else 80
     addresses = socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM)
     if not addresses or any(not _public(item[4][0]) for item in addresses):
-        raise ValueError('The domain resolves to a private or special-use address.')
+        raise ValueError('โดเมนนี้ชี้ไปที่อยู่ส่วนตัวหรือที่อยู่พิเศษ (private or special-use)')
     address = addresses[0][4][0]
     transport = http.client.HTTPSConnection if parts.scheme == 'https' else http.client.HTTPConnection
     connection = transport(parts.hostname, port, timeout=8)
@@ -79,19 +79,19 @@ def _read_url(url):
             if response.status != 200:
                 return response.status, media, response.getheader('Location'), ''
             if media not in ('text/plain', 'text/html', 'application/xhtml+xml'):
-                raise ValueError('Only public text and HTML pages can be imported.')
+                raise ValueError('นำเข้าได้เฉพาะหน้าเว็บ HTML หรือข้อความสาธารณะ')
             if response.getheader('Content-Encoding', 'identity').lower() != 'identity':
-                raise ValueError('The page sent an unsupported content encoding.')
+                raise ValueError('หน้าเว็บใช้การบีบอัดที่ไม่รองรับ')
             body = bytearray()
             while chunk := response.read1(8192):
                 body.extend(chunk)
                 if time.monotonic() > deadline or len(body) > MAX_BODY:
-                    raise ValueError('The page is too large or too slow to import.')
+                    raise ValueError('หน้าเว็บใหญ่หรือช้าเกินไป')
             charset = response.headers.get_content_charset() or 'utf-8'
             try:
                 return response.status, media, None, body.decode(charset, errors='replace')
             except LookupError as error:
-                raise ValueError('The page uses an unknown text encoding.') from error
+                raise ValueError('หน้าเว็บใช้การเข้ารหัสตัวอักษรที่ไม่รู้จัก') from error
     finally:
         connection.close()
 
@@ -185,9 +185,9 @@ def fetch_source(url):
                 robots_url = source_url(urljoin(robots_url, redirect))
             if code == 200 and robots_media == 'text/plain':
                 if not _robots_allows(url, policy):
-                    raise ValueError('The source disallows this path in robots.txt.')
+                    raise ValueError('เว็บนี้ไม่อนุญาตให้อ่านหน้านี้ตาม robots.txt (disallows)')
             elif code not in (404, 410):
-                raise ValueError('The source policy could not be read. You can write a short note manually.')
+                raise ValueError('อ่านนโยบายของเว็บไม่ได้ เขียนโน้ตสั้นๆ เองแทนได้')
 
             code, media, redirect, body = _read_url(url)
             if code == 200:
@@ -198,11 +198,11 @@ def fetch_source(url):
                     body = ' '.join(parser.parts)
                 text = ' '.join(body.split())[:5000]
                 if not text:
-                    raise ValueError('No readable page text was found.')
+                    raise ValueError('ไม่พบข้อความที่อ่านได้ในหน้านี้')
                 return url, text
             if code not in REDIRECTS or not redirect:
-                raise ValueError(f'The page returned HTTP {code}.')
+                raise ValueError(f'หน้าเว็บตอบกลับ HTTP {code}')
             url = source_url(urljoin(url, redirect))
     except (OSError, http.client.HTTPException) as error:
-        raise ValueError(f'Could not read the public source. {error}') from error
-    raise ValueError('The source sent too many redirects.')
+        raise ValueError(f'อ่านแหล่งข้อมูลไม่สำเร็จ · {error}') from error
+    raise ValueError('เว็บเปลี่ยนเส้นทางหลายครั้งเกินไป')
