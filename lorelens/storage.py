@@ -60,6 +60,21 @@ class Journal:
                                   ON CONFLICT(game) DO UPDATE SET entries=excluded.entries''',
                                (game, json.dumps(entries, ensure_ascii=False)))
 
+    def game_sources(self, game):
+        with self._connect() as connection:
+            row = connection.execute('SELECT value FROM preferences WHERE name=?', (f'sources:{game}',)).fetchone()
+        try:
+            sources = json.loads(row[0]) if row else []
+        except ValueError:
+            return []
+        return [url for url in sources if isinstance(url, str)] if isinstance(sources, list) else []
+
+    def set_game_sources(self, game, urls):
+        urls = list(dict.fromkeys(urls))[:30]
+        with self._connect() as connection:
+            connection.execute('''INSERT INTO preferences(name, value) VALUES (?, ?)
+                ON CONFLICT(name) DO UPDATE SET value=excluded.value''', (f'sources:{game}', json.dumps(urls)))
+
     def subtitle_region(self, game):
         with self._connect() as connection:
             row = connection.execute('SELECT value FROM preferences WHERE name=?', (f'region:{game}',)).fetchone()

@@ -4,7 +4,8 @@ Personal Windows desktop project for AION 2. See [milestone status](docs/STATUS.
 ## What works
 - Import a user-saved PNG/JPEG/WebP screenshot or paste text. Translation uses local Ollama with the Gemma vision model.
 - **เลือกบริเวณซับ** once per game. LoreLens remembers the area as a fraction of the image and crops later screenshots of that game automatically, so menus and HUD text stay out of the request. **ใช้ภาพเต็ม** clears it.
-- **Library** lets you switch game profiles, edit a game-specific glossary and review introductory source notes. Approved relevant notes are retrieved locally for translation.
+- **คลังข้อมูลเกม** lists recommended sources for the game plus URLs you add. Tick sources, confirm you may read them, and press **อ่านและสรุปที่เลือก**: the local model writes short world-lore notes with the source and date. Approve the notes you trust; approved relevant notes are retrieved locally for translation. **เสนอคำศัพท์จากโน้ต** suggests in-world names found word-for-word in the notes, and you choose which to add to the glossary.
+- If a new screenshot shows the same subtitle as the last one, the previous translation is shown again without calling the model.
 - **Add game** lists installed games from Steam and Epic on Windows. Select one to use its profile, or choose **Add by name** for games that the list did not find.
 - The last 3 successfully translated lines are sent as context so the model can tell who "he" or "her" refers to. They stay in memory only and are cleared by **เริ่มฉากใหม่**, switching games or closing the app. LoreLens does not save dialogue history or story progress; other game context comes from the glossary and approved notes in the game library.
 - Editable source transcription and Thai translation. Correct a misread source and translate it again.
@@ -12,7 +13,24 @@ Personal Windows desktop project for AION 2. See [milestone status](docs/STATUS.
 - **Settings** lets you set the startup game and model and check the local Ollama connection.
 - Localhost-only HTTP client, no cloud API, no game process interaction. Screenshots and translations are not stored.
 
-## เริ่มใช้งานบน Windows
+## ติดตั้งแบบไม่ต้องมี Python (แนะนำ)
+
+1. ติดตั้งและเปิด [Ollama สำหรับ Windows](https://ollama.com/download/windows) แล้วโหลดโมเดลเอง เช่น `ollama pull gemma4:e2b`
+2. แตก `LoreLens-Windows-x64.zip` แล้วดับเบิลคลิก **Install-LoreLens.cmd** ติดตั้งเฉพาะบัญชีนี้ ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ และไม่ดาวน์โหลดอะไร
+3. เปิด **LoreLens** จาก Start menu ครั้งต่อไปก็เปิดจาก Start menu ได้เลย
+
+โปรแกรมอยู่ที่ `%LOCALAPPDATA%\Programs\LoreLens` ข้อมูลอยู่ที่ `%LOCALAPPDATA%\LoreLens` อัปเกรดโดยติดตั้งเวอร์ชันใหม่ทับ ถอนการติดตั้งจาก Settings > Apps > LoreLens ข้อมูลยังเก็บไว้ ไฟล์ exe ยังไม่ได้เซ็นชื่อ Windows SmartScreen อาจเตือนตอนเปิดครั้งแรก
+
+สร้างชุดติดตั้งเองจากซอร์ส:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+.\.venv\Scripts\python.exe packaging\build_exe.py
+```
+
+ผลลัพธ์อยู่ที่ `dist\LoreLens-Windows-x64.zip`
+
+## เริ่มใช้งานจากซอร์สบน Windows
 
 1. แตก ZIP ไปยังโฟลเดอร์ที่เขียนได้ แล้วเปิดโฟลเดอร์ `LoreLens` ที่อยู่ข้างใน
 2. เตรียม [Python 3.12 รุ่น 64 บิตพร้อม Windows launcher](https://www.python.org/downloads/windows/) และ [Ollama สำหรับ Windows](https://ollama.com/download/windows) หากมีอยู่แล้วใช้ของเดิมได้
@@ -44,12 +62,14 @@ Build the source ZIP with `.\.venv\Scripts\python.exe -m lorelens.package`. The 
 
 ## สำรองและกู้คืนข้อมูล
 
-- ไปที่ **Settings → Back up all data** แล้วเลือกชื่อไฟล์ `.sqlite3` ใหม่ ไฟล์นี้เก็บทุกเซสชัน กลอสซารี โปรไฟล์เกม คลังโน้ต เหตุการณ์ และการตั้งค่า
+- ไปที่ **Settings → Back up all data** แล้วเลือกชื่อไฟล์ `.sqlite3` ใหม่
 - เมื่อต้องการกู้คืน ให้ปิดหน้าต่าง LoreLens ทุกหน้าต่าง แล้วเปลี่ยนชื่อโฟลเดอร์ `%LOCALAPPDATA%\LoreLens` เดิมเป็นชื่ออื่นหากมีอยู่ เพื่อเก็บข้อมูลชุดเดิมไว้ จากนั้นรันคำสั่งด้านล่างในโฟลเดอร์ที่แตก ZIP แล้วเปิดแอปใหม่
 
 ```powershell
 .\.venv\Scripts\python.exe -m lorelens.backup restore 'D:\LoreLens-backup.sqlite3'
 ```
+
+คำสั่งกู้คืนต้องรันจากซอร์ส หากติดตั้งแบบ exe ให้ปิด LoreLens แล้วคัดลอกไฟล์สำรองไปเป็น `%LOCALAPPDATA%\LoreLens\journal.sqlite3` แทน
 
 ไฟล์สำรองเก็บคำศัพท์เกม คลังข้อมูลเกม บริเวณซับ และการตั้งค่า
 

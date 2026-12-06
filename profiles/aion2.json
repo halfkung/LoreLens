@@ -18,8 +18,10 @@
     "Hithanya": "Hithanya"
   },
   "sources": [
-    {"url":"https://aion2.plaync.com/en-us/about/index","scope":"introductory setting", "reviewed":"2026-12-06"},
-    {"url":"https://about.nc.com/en/news/article/aion2-update-250514","scope":"faction conflict", "reviewed":"2026-12-06"}
+    {"url":"https://aion2.plaync.com/en-us/about/index","scope":"introductory setting", "reviewed":"2026-12-06", "readable": false, "note":"Page text is rendered by JavaScript; the HTML has no readable text."},
+    {"url":"https://about.nc.com/en/news/article/aion2-update-250514","scope":"faction conflict", "reviewed":"2026-12-06", "readable": false, "note":"Page text is rendered by JavaScript; the HTML has no readable text."},
+    {"url":"https://en.wikipedia.org/wiki/Aion_2","scope":"ภาพรวม AION 2", "reviewed":"2026-12-06"},
+    {"url":"https://en.wikipedia.org/wiki/Aion_(video_game)","scope":"โลก Atreia และเผ่าจาก AION ภาคแรก", "reviewed":"2026-12-06"}
   ],
   "spoiler_policy":"introductory facts only; expand with reviewed user-approved facts"
 }

@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import sys
 import time
@@ -11,7 +12,10 @@ from PySide6.QtWidgets import (
 )
 from PIL import Image
 from .appearance import ScreenshotPreview, apply_theme
-from .core import Journal, LocalClient, MODELS, RecentLines, load_profile, read_screenshot, render_screenshot
+from .core import (
+    Journal, LocalClient, MODELS, RecentLines, caption_fingerprint, load_profile, read_screenshot, render_screenshot,
+    same_caption,
+)
 from .crop import CropDialog
 from .game_picker import GamePicker
 from .library_panel import LibraryPanel
@@ -133,6 +137,8 @@ class Window(QWidget):
         self.result = None
         self.recent = RecentLines()
         self.result_in_context = False
+        self.repeat = None
+        self.pending_repeat = None
         self.model_check = None
         self.rehearsal_dialog = None
         self.installed_models = None
@@ -267,7 +273,7 @@ class Window(QWidget):
         self.transcript.textChanged.connect(self.update_retranslate)
         self.library_page = LibraryPanel(self.journal, self.model.currentText, self)
         self.add_scroll_tab(self.library_page, 'คลังข้อมูลเกม')
-        self.library_page.set_game(self.profile['id'], self.profile['name'])
+        self.library_page.set_game(self.profile['id'], self.profile['name'], self.profile)
         self.library_page.busy.connect(self.update_game_actions)
         self.game.currentIndexChanged.connect(self.select_game)
         self.load_region()
@@ -443,6 +449,7 @@ class Window(QWidget):
         self.result = None
         self.recent.clear()
         self.result_in_context = False
+        self.forget_repeat()
         self.update_context_label()
         self.profile = self.profiles[identifier]
         self.setWindowTitle(f'LoreLens · {self.profile["name"]}')
@@ -451,7 +458,7 @@ class Window(QWidget):
         self.output.clear()
         self.remove_image()
         self.load_region()
-        self.library_page.set_game(identifier, self.profile['name'])
+        self.library_page.set_game(identifier, self.profile['name'], self.profile)
         self.status.setText(f'พร้อมแปล {self.profile["name"]}')
 
     def load_region(self):
@@ -586,6 +593,8 @@ class Window(QWidget):
         if self.result_in_context and self.worker is None:
             self.recent.drop_last()
             self.result_in_context = False
+        # The stored image result holds the misread source, so the same image must be read again.
+        self.forget_repeat()
         self.start_translation(self.transcript.toPlainText().strip(), None)
 
     def start_translation(self, text, image):
@@ -602,6 +611,13 @@ class Window(QWidget):
         except (ValueError, sqlite3.Error) as error:
             self.status.setText(f'อ่านคำศัพท์เกมไม่ได้ เปิดหน้าคำศัพท์เกมเพื่อตรวจ · {error}')
             return
+        key = (self.model.currentText(), text, json.dumps(profile['glossary'], sort_keys=True))
+        fingerprint = caption_fingerprint(image) if image else None
+        if (fingerprint is not None and self.repeat is not None and self.repeat[0] == key
+                and same_caption(fingerprint, self.repeat[1])):
+            self.show_repeated_caption(self.repeat[2])
+            return
+        self.pending_repeat = (key, fingerprint) if fingerprint is not None else None
         self.result = None
         self.go.setEnabled(False)
         self.glossary.setEnabled(False)
@@ -619,8 +635,24 @@ class Window(QWidget):
         self.worker.finished.connect(self.finish_translation)
         self.worker.start()
 
+    def show_repeated_caption(self, result):
+        # The same subtitle again: show the Thai already produced without another model request.
+        self.result = result
+        self.result_in_context = False
+        self.transcript.setPlainText(result.source)
+        self.output.setPlainText(result.translation)
+        self.status.setText('ซับเหมือนภาพก่อนหน้า ใช้คำแปลเดิมโดยไม่ต้องรอโมเดล '
+                            '· ถ้าต้องการแปลใหม่ ให้กดแปลต้นฉบับอีกครั้ง')
+
+    def forget_repeat(self):
+        self.repeat = None
+        self.pending_repeat = None
+
     def success(self, result, seconds):
         self.result = result
+        if self.pending_repeat is not None and result.status != 'no_text':
+            self.repeat = (*self.pending_repeat, result)
+        self.pending_repeat = None
         self.result_in_context = self.recent.add(result)
         self.transcript.setPlainText(result.source)
         self.output.setPlainText(result.translation)
@@ -636,6 +668,7 @@ class Window(QWidget):
     def failure(self, message):
         self.status.setText(message)
         self.result = None
+        self.pending_repeat = None
 
     def finish_translation(self):
         self.worker.deleteLater()

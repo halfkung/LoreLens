@@ -11,6 +11,12 @@ The desktop has Translate and Library tabs with a game selector and startup pref
 
 `discovery.py` reads Steam registration entries in the Windows uninstall registry and Epic game manifests in the launcher's ProgramData folder when the user opens **Add game**. It uses display names and launcher attributes. The picker stores only the chosen title as a LoreLens profile and reuses an existing matching profile. Discovery stays local and does not touch game files or processes. [Windows registration fields](https://learn.microsoft.com/windows/win32/msi/uninstall-registry-key) · [Epic manifest location](https://dev.epicgames.com/documentation/en-us/unreal-engine/academic-installation-of-unreal-engine)
 
+`library_panel.py` lists the profile's readable sources plus user-added URLs stored per game. Batch research runs in a worker thread: each page is fetched through `research.py`, split into excerpts, the most lore-heavy excerpts are summarized by the local model into draft notes, and term suggestions are filtered to names that appear verbatim in the notes. Research HTTPS uses a TLS 1.2+ context built from unexpired Windows roots only.
+
+Before inference the app takes a full-resolution grayscale fingerprint of the exact image it would send. If it matches the last translated frame (at most 2 pixels differing by more than 64 levels) with the same model, edited text and glossary, the previous result is reused. The rehearsal window applies the same check between frames.
+
+`packaging/build_exe.py` freezes `lorelens.app` with PyInstaller into a folder app and adds per-user PowerShell install and uninstall scripts. They write only to `%LOCALAPPDATA%\Programs\LoreLens`, the user's Start menu and an `HKCU` uninstall key; application data stays in `%LOCALAPPDATA%\LoreLens`.
+
 Research pipeline: user chooses game -> official intro source/allowed wiki -> fetch with timeouts, robots/terms checks, size limit, no private IP or redirects to private hosts -> plain text -> local extraction -> source-linked review -> approved KB. For unsupported sites use manual notes. No auto-execution of content. Store brief notes rather than copying entire pages. Web research needs internet; inference and reading stored knowledge do not.
 
 Spoiler policy: intro lore allowlist; no later quest pages by default. If user supplies quest/progress, retrieve only observed/approved facts. Mark unknown if unclear. Model pretraining can still leak spoilers, so test and never promise perfect protection.

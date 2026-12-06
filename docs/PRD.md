@@ -9,13 +9,14 @@ Help the player understand dialogue and quests in Thai while playing games on Wi
 | LL-03 | P0 | AION 2 seed profile | Intro facts, glossary, source URLs, no future plot. |
 | LL-04 | P0 | Error handling | Empty/invalid input, missing model, timeout, no visible dialogue; no fabricated success. |
 | LL-05 | P0 | Performance | Report cold/warm latency; record RAM/VRAM before and during test; no game performance claims until measured. |
-| LL-06 | P1 | Knowledge onboarding | Pick game, enter official source URLs or import notes, extract facts into review queue with sources; user approves; no paid search. |
+| LL-06 | P1 | Knowledge onboarding | Pick game, tick recommended or user-added public sources, read and summarize them locally into draft world-lore notes with sources; suggest glossary terms found verbatim in the notes; user approves; no paid search. |
 | LL-07 | P1 | Retrieval and glossary | Retrieve bounded relevant approved context; user corrections preserved; context version tracked. |
 | LL-08 | Removed 2026-12-06 | Story journal | Removed at the user's direction together with LL-02. Existing local rows are left in the SQLite file but are not read. |
 | LL-09 | P0, permission required | Read translated captions while playing | Start with one configurable capture shortcut and an external Thai caption after the user's decision and verified game operator permission. Provide a pause control and preserve game focus. Evaluate automatic caption changes only if that use is covered. |
-| LL-10 | P2 | Packaging | Windows installer/portable build, dependency lockfile, model diagnostics. |
+| LL-10 | P2 | Packaging | Per-user Windows x64 installer that runs without Python, source ZIP with dependency lockfile, model diagnostics. User data survives upgrade and uninstall. |
 | LL-11 | P0 | Rehearse captions in the standalone app | Play a timed sequence of selected saved images with Thai shown inside LoreLens. Measure readable time, missing/late captions and stale results. This workflow uses no live capture, global shortcut or overlay. |
 | LL-13 | P0 | Remember the subtitle region | The user selects the subtitle area once per game. Later saved screenshots and rehearsal frames of that game are cropped to it before inference, and the Thai caption appears above the original subtitle in rehearsal. |
+| LL-14 | P1 | Skip repeated subtitles | When the next frame shows the same subtitle as the last translated one, reuse that result without calling the model. A changed line must never show old Thai. |
 | LL-12 | P1 | Find locally installed games | List titles from supported launcher metadata after the user opens the game picker. Start with Steam and Epic on Windows, keep manual entry available, and store only the selected game profile. |
 ## Out of scope
 Commercial product, accounts, subscription, game mods, bots, automatic gameplay, game file extraction, paid APIs, automatic full-web scraping.

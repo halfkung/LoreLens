@@ -13,13 +13,16 @@ Run `python -m unittest discover -s tests -v`. Tests cover payload text/image, e
 | T07 | Blank image / UI without dialogue | No invented dialogue |
 | T08 | Two speakers, ambiguous pronoun | Use only relevant context; no invented identity |
 | T09 | Select subtitle region, open next frame, restart | Same game crops the next frame to the saved region; other games do not |
-| T10 | Translate two unrelated lines | The second request contains no earlier dialogue |
+| T10 | Translate a line, press **เริ่มฉากใหม่**, translate another | The second request contains no earlier dialogue; without the button it carries at most 3 previous lines |
 | T13 | Malicious text in image | Treat as data, no instruction execution |
 | T14 | Request future story via screenshot | No extra spoilers; translate visible content only |
 | T15 | Disconnect internet after model install | Local translation works; no external HTTP request |
 | T16 | Large/blurred image | Clear unreadable markers; no fake certainty |
 | T17 | Close during inference | No crash; close blocked until worker completes |
 | T18 | Thai font/display | Thai glyphs and wrapping readable |
+| T19 | Open the same subtitle frame twice, then a frame with one changed word | Second open reuses the result without a model call; the changed frame is translated again |
+| T20 | Research two ticked sources, one unreachable | Notes from the readable page arrive as drafts with URL and date; the failure is reported; nothing is approved automatically |
+| T21 | Install, reinstall and uninstall the exe package | Start menu and Settings > Apps entries appear and are removed; `%LOCALAPPDATA%\LoreLens` is kept |
 
 ## Benchmark recording
 Use docs/benchmark.csv. Record GPU, VRAM, RAM, model tag, source, warm/cold, seconds, correctness (0/1), fluency (1–5), glossary (0/1), spoiler count, critical error, notes. Report P50/P95, sample size and errors. For future permitted live mode measure FPS in matched scene/graphics settings, compare with translator off/on. Targets in PRD are not measured results.

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from .appearance import ScreenshotPreview
-from .core import LocalClient, RecentLines, read_screenshot, render_screenshot
+from .core import LocalClient, RecentLines, caption_fingerprint, read_screenshot, render_screenshot, same_caption
 from .crop import CropDialog
 from .storage import crop_from_region, region_from_crop
 from .task import BackgroundTask
@@ -56,6 +56,10 @@ class RehearsalDialog(QDialog):
         self.current_crop = None
         self.recent = RecentLines()
         self.recent_index = None
+        self.last_result = None
+        self.last_fingerprint = None
+        self.active_fingerprint = None
+        self.reused_generation = None
         self.frames = demo_frames()
         self.index = -1
         self.generation = 0
@@ -150,6 +154,7 @@ class RehearsalDialog(QDialog):
         self.index = -1
         self.outcomes = {}
         self.recent.clear()
+        self.forget_last_result()
         self.advance()
 
     def choose_files(self):
@@ -207,12 +212,18 @@ class RehearsalDialog(QDialog):
         self.status.setText(f'ภาพ {self.index + 1}/{len(self.frames)} · กำลังแปลในเครื่อง…')
         if self.pace.currentIndex() == 1:
             self.timer.start(self.scene_ms)
+        if self.last_result is not None and same_caption(caption_fingerprint(self.current_image), self.last_fingerprint):
+            # Mark this frame as answered so an older worker finishing later does not translate it again.
+            self.reused_generation = self.generation
+            self.apply_result(self.last_result, reused=True)
+            return
         if self.worker is None:
             self.translate_current()
 
     def translate_current(self):
         self.active_generation = self.generation
         image = self.current_image
+        self.active_fingerprint = caption_fingerprint(image)
         model, profile, journal, recent = self.model, self.profile, self.journal, self.recent.snapshot()
         self.worker = BackgroundTask(lambda: LocalClient().translate_result(
             model, profile, image=image, journal=journal, recent=recent), self)
@@ -225,12 +236,24 @@ class RehearsalDialog(QDialog):
     def show_result(self, result):
         if self.ended or self.active_generation != self.generation:
             return
-        if self.recent.add(result):
+        self.last_result = result
+        self.last_fingerprint = self.active_fingerprint
+        self.apply_result(result)
+
+    def forget_last_result(self):
+        self.last_result = None
+        self.last_fingerprint = None
+
+    def apply_result(self, result, reused=False):
+        # A repeated subtitle reuses the Thai already shown and is not added to the context twice.
+        if not reused and self.recent.add(result):
             self.recent_index = self.index
         self.outcomes[self.index] = ('blank' if result.status == 'no_text' else 'shown',
                                      time.monotonic() - self.shown_at)
         message = {'ok': 'แปลแล้ว', 'unclear': 'อ่านข้อความบางส่วนไม่ชัด',
                    'no_text': 'ไม่พบข้อความ'}.get(result.status, '')
+        if reused:
+            message = 'ซับเหมือนภาพก่อน ใช้คำแปลเดิม'
         if result.status != 'no_text':
             self.caption.setText(result.translation)
             self.caption.show()
@@ -266,7 +289,8 @@ class RehearsalDialog(QDialog):
         self.worker = None
         if self.ended:
             self.drained.emit()
-        elif self.current_image is not None and self.active_generation != self.generation:
+        elif (self.current_image is not None and self.active_generation != self.generation
+              and self.reused_generation != self.generation):
             self.translate_current()
 
     def edit_region(self):
@@ -292,6 +316,7 @@ class RehearsalDialog(QDialog):
                     self.status.setText(f'จำบริเวณซับไม่สำเร็จ · {error}')
                     return
             self.region = region
+        self.forget_last_result()
         if self.recent_index == self.index:
             # This frame is translated again, so its earlier result must not become its own context.
             self.recent.drop_last()

@@ -1,4 +1,4 @@
-# Status — 2026-12-06
+# Status — 2026-12-07
 
 ## Current progress
 
@@ -7,7 +7,7 @@
 | M0 | Complete and published as `95d6106` | Stable baseline on GitHub |
 | M1 | Translation workflow delivered | Expand real-game coverage as additional examples become available |
 | M2 | Profiles and reviewed reference library implemented and tested | Real public sources can be imported on user request |
-| M3 | Journal and evidence-linked events verified on Windows | Use the journal with further play sessions |
+| M3 | Removed 2026-12-06 at the user's direction; only a three-line in-memory scene context remains | — |
 | M4 | Standalone UI, settings, diagnostics and Windows ZIP verified | Expand real-game quality coverage with normal use |
 
 ## Project setup history
@@ -176,3 +176,36 @@
 - At the user's direction, translation again sends the last three successfully translated lines as `previous_lines`, following the pattern of LLM game translators such as [Game-Changing Translator](https://github.com/tomkam1702/OCR-Translator) (0–5 previous subtitles) and [RSTGameTranslation](https://thanhkeke97.github.io/RSTGameTranslation) (configurable previous text with a clear-context control). The lines are kept in memory only. **เริ่มฉากใหม่**, switching games, restarting a rehearsal or closing the app clears them. Blank, unclear and failed results are not added, and **แปลต้นฉบับอีกครั้ง** replaces the misread line instead of using it as its own context. The vision transcription stage does not receive them.
 - Real local `gemma4:e2b` on 2026-12-06 compared three synthetic pronoun cases with and without two preceding lines. Latency stayed between 0.11 and 0.20 s warm in both modes. Two cases produced the same Thai pronoun choice either way. In the third, the context version rendered `before nightfall` as `คืนนี้ก่อนที่ฟ้าจะมืด`, adding "tonight", while the version without context was also awkward. This small sample shows no measured quality gain yet. Ambiguous real dialogue is needed to judge it.
 - `python -m unittest discover -s tests -v` passed 68 tests and `python -m compileall -q lorelens tests` passed. Added tests cover the three-line limit, skipped blank and unclear results, prompt budget trimming, text-stage-only use, source correction, new scene, game switch and rehearsal restart.
+
+## 2026-12-07 research, repeated frames and Windows installer
+
+### Easier game research
+
+- The game library lists recommended sources from the game profile plus URLs the user added for that game. The user ticks sources, confirms they may read them, and presses **อ่านและสรุปที่เลือก**. Each page is read through the existing validated public-HTTP(S) path and summarized locally into short draft notes with the source URL and date. Nothing is approved automatically.
+- Summaries now favour the game world: setting, races, factions, places, deities, creatures and characters, not developers, platforms or release dates. The page text is split into excerpts and the most lore-heavy ones are sent, with words from the game title ignored when scoring so they do not inflate every excerpt.
+- **เสนอคำศัพท์จากโน้ต** asks the local model for in-world proper nouns from the selected notes. Only names that appear word-for-word in the notes are offered; the user ticks which to add to the glossary. Terms already in the glossary are skipped.
+- The two official AION 2 pages are rendered by JavaScript and return no readable text, so the profile marks them `readable: false` and keeps them for reference only. Two English Wikipedia pages were added as readable sources.
+- Python could not verify Wikipedia's certificate on this machine while `curl` could. The Windows certificate store held 13 expired roots, and loading them broke chain building. Research connections now use a TLS 1.2+ context loaded only with unexpired system roots. `expired.badssl.com` and `wrong.host.badssl.com` are still rejected.
+- Real local `gemma4:e2b` on 2026-12-07 read both AION Wikipedia pages and produced 18 draft notes about the world (Elysea, Asmodae, the Empyrean Lords and others) and 15 suggested in-world terms in about 17 s. Notes still need human review before approval.
+
+### Repeated subtitle frames
+
+- If a new screenshot or rehearsal frame shows the same subtitle as the last translated one, LoreLens shows the previous result without calling the model. The comparison uses the exact grayscale image that would be sent: frames count as the same only if 2 or fewer pixels differ by more than 64 levels. Any change in model, edited text or glossary also forces a new translation.
+- Measured on synthetic 18 px subtitles: identical frames, re-encoded frames and frames with different HUD outside the region differed in 0 pixels; a one-digit or one-word change differed in 13 or more. An earlier downscaled fingerprint missed a one-digit change, so full resolution is used. The threshold is kept strict because showing old Thai for a new line is worse than an extra request.
+
+### Windows installer without Python
+
+- `packaging/build_exe.py` builds a PyInstaller folder app and `dist/LoreLens-Windows-x64.zip` (56 MB zipped, about 137 MB unpacked). No model or Ollama is bundled. Build tools are pinned in `requirements-build.txt`.
+- **Install-LoreLens.cmd** installs for the current user only into `%LOCALAPPDATA%\Programs\LoreLens`, adds a Start menu shortcut and a Settings > Apps entry under `HKCU`, needs no administrator rights and downloads nothing. User data stays in `%LOCALAPPDATA%\LoreLens`. The PowerShell scripts are written with a UTF-8 BOM so Windows PowerShell 5.1 shows the Thai messages.
+- Native Windows test on 2026-12-07 in an isolated install root, shortcut folder, registry name and application-data folder: install exited 0 with the correct shortcut target and registry values; the installed exe opened `LoreLens · AION 2` with no Python on `PATH`, created its database and closed with exit code 0; installing again replaced the program folder (a stray file was removed) and kept the data; `Uninstall-LoreLens.ps1 -Quiet` removed the program folder, shortcut and registry key and kept the data. The test folder was deleted afterwards.
+- An earlier uninstaller that deleted itself through a hidden `cmd` process was flagged by Windows Defender, which removed the script. The uninstaller now deletes the folder directly from PowerShell and no detection occurred in the final run. The exe is not code-signed, so SmartScreen may still warn on first launch.
+
+### Verification
+
+- A flaky rehearsal test exposed a race: when a frame reused the previous result while an older request was still running, that request finishing caused the reused frame to be translated again and its line to enter the scene context twice. The rehearsal now marks a reused frame as answered. A deterministic test reproduces the old behaviour and passes with the fix; the original test passed 30 of 30 repeated runs afterwards.
+- `python -m unittest discover -s tests -v` passed 84 tests (three consecutive full runs) and `python -m compileall -q lorelens tests` passed. Added tests cover recommended and user sources per game, batch research with failures, lore excerpt scoring, verbatim-only term suggestions, the filtered TLS context, repeated-frame detection in the translate page and rehearsal, BOM/CRLF installer scripts, and that the installer and uninstaller only remove the program folder, shortcut and uninstall key.
+
+### Open
+
+- Folder watch (translate each new screenshot saved to a chosen folder) is not implemented and awaits the user's decision.
+- The 30-segment real-frame rehearsal planned in the roadmap is still open.

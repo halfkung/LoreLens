@@ -16,7 +16,8 @@ class TestPackage(unittest.TestCase):
                 self.assertIsNone(archive.testzip())
             self.assertTrue({'LoreLens/run.ps1', 'LoreLens/requirements-lock.txt', 'LoreLens/profiles/aion2.json',
                              'LoreLens/lorelens/app.py', 'LoreLens/Open-LoreLens.cmd',
-                             'LoreLens/Setup-LoreLens.cmd'}.issubset(entries))
+                             'LoreLens/Setup-LoreLens.cmd', 'LoreLens/packaging/build_exe.py',
+                             'LoreLens/requirements-build.txt'}.issubset(entries))
             self.assertFalse(any(path.endswith(('.sqlite3', '.png', '.gguf', '.exe')) or '/.venv/' in path
                                  or '/.git/' in path for path in entries))
             with self.assertRaises(FileExistsError):

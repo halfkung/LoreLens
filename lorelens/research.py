@@ -2,7 +2,10 @@ import http.client
 import ipaddress
 import re
 import socket
+import ssl
 import time
+from datetime import datetime, timezone
+from functools import cache
 from html.parser import HTMLParser
 from urllib.parse import quote, urljoin, urlsplit
 
@@ -10,6 +13,7 @@ from urllib.parse import quote, urljoin, urlsplit
 USER_AGENT = 'LoreLens'
 REDIRECTS = {301, 302, 303, 307, 308}
 MAX_BODY = 512_000
+MAX_TEXT = 40_000
 
 
 def _public(address):
@@ -51,6 +55,31 @@ def _domain_labels_valid(host):
                and all(char.isalnum() or char == '-' for char in label) for label in host.split('.'))
 
 
+@cache
+def _tls_context():
+    """System trust store without expired CA certificates.
+
+    Windows can keep expired cross-signed roots that OpenSSL may pick while building a chain,
+    so a valid site fails with "certificate has expired". Certificate and hostname checks stay on.
+    """
+    system = ssl.create_default_context()
+    now = datetime.now(timezone.utc)
+    valid = []
+    for details, der in zip(system.get_ca_certs(), system.get_ca_certs(binary_form=True)):
+        try:
+            expires = datetime.fromtimestamp(ssl.cert_time_to_seconds(details['notAfter']), timezone.utc)
+        except (KeyError, ValueError):
+            continue
+        if expires > now:
+            valid.append(der)
+    if not valid:
+        return system
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_verify_locations(cadata=b''.join(valid))
+    return context
+
+
 def _target(parts):
     path = quote(parts.path or '/', safe='/%:@!$&\'()*+,;=-._~')
     if parts.query:
@@ -66,7 +95,8 @@ def _read_url(url):
         raise ValueError('โดเมนนี้ชี้ไปที่อยู่ส่วนตัวหรือที่อยู่พิเศษ (private or special-use)')
     address = addresses[0][4][0]
     transport = http.client.HTTPSConnection if parts.scheme == 'https' else http.client.HTTPConnection
-    connection = transport(parts.hostname, port, timeout=8)
+    options = {'context': _tls_context()} if parts.scheme == 'https' else {}
+    connection = transport(parts.hostname, port, timeout=8, **options)
     # Connect to the vetted address while keeping the original Host and HTTPS certificate identity.
     connection._create_connection = lambda _target, timeout, source_address: socket.create_connection(
         (address, port), timeout, source_address)
@@ -153,7 +183,8 @@ def _robots_allows(url, policy):
 
 
 class _PageText(HTMLParser):
-    skipped = {'script', 'style', 'head', 'nav', 'footer', 'form', 'svg', 'template', 'iframe', 'noscript'}
+    # Tables and citation markers are mostly infoboxes and footnotes, not introductory prose.
+    skipped = {'script', 'style', 'head', 'nav', 'footer', 'form', 'svg', 'template', 'iframe', 'noscript', 'table', 'sup'}
 
     def __init__(self):
         super().__init__()
@@ -196,7 +227,7 @@ def fetch_source(url):
                     parser.feed(body)
                     parser.close()
                     body = ' '.join(parser.parts)
-                text = ' '.join(body.split())[:5000]
+                text = ' '.join(body.split())[:MAX_TEXT]
                 if not text:
                     raise ValueError('ไม่พบข้อความที่อ่านได้ในหน้านี้')
                 return url, text

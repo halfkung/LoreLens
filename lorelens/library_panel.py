@@ -4,8 +4,9 @@ from html import escape
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
 from .core import LocalClient
@@ -16,15 +17,58 @@ from .task import BackgroundTask
 MANUAL_NOTE = 'เขียนเอง'
 
 
+def research_sources(sources, model, game, hints=()):
+    """Read each public source and draft notes. Runs in a worker thread; failures are reported per source."""
+    client = LocalClient()
+    drafted, failed = [], []
+    for url in sources:
+        try:
+            origin, text = fetch_source(url)
+            drafted.append((origin, client.draft_source_notes(model, game, text, hints=hints)))
+        except (ValueError, RuntimeError) as error:
+            failed.append((url, str(error)))
+    return drafted, failed
+
+
+class TermDialog(QDialog):
+    def __init__(self, terms, parent):
+        super().__init__(parent)
+        self.setWindowTitle('คำศัพท์ที่พบในโน้ต')
+        self.resize(420, 380)
+        layout = QVBoxLayout(self)
+        message = QLabel('ติ๊กคำที่ต้องการเพิ่มเข้าคำศัพท์เกม คำที่เพิ่มจะคงตัวสะกดเดิมในคำแปล แก้ภายหลังได้ในหน้าคำศัพท์เกม')
+        message.setWordWrap(True)
+        layout.addWidget(message)
+        self.terms = QListWidget()
+        for term in terms:
+            item = QListWidgetItem(term)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked)
+            self.terms.addItem(item)
+        layout.addWidget(self.terms)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText('เพิ่มคำที่เลือก')
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('ยกเลิก')
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def selected(self):
+        return [self.terms.item(row).text() for row in range(self.terms.count())
+                if self.terms.item(row).checkState() == Qt.CheckState.Checked]
+
+
 class LibraryPanel(QWidget):
     busy = Signal(bool)
 
     def __init__(self, journal, model, parent):
         super().__init__(parent)
+        self.journal = journal
         self.store = journal.library if journal is not None else None
         self.model = model
         self.game = None
         self.game_name = ''
+        self.profile = {}
         self.worker = None
         self.origin = ''
         self.source_date = ''
@@ -32,19 +76,45 @@ class LibraryPanel(QWidget):
         self.draft_date = ''
 
         layout = QVBoxLayout(self)
+        heading = QLabel('แหล่งข้อมูลแนะนำ')
+        heading.setObjectName('heading')
+        layout.addWidget(heading)
+        guide = QLabel('ติ๊กแหล่งที่ต้องการ แล้วกดอ่านและสรุป โมเดลจะสรุปเฉพาะข้อมูลพื้นฐานของโลกเกมเป็นโน้ตร่าง '
+                       'ตรวจแล้วกดอนุมัติ โน้ตที่อนุมัติจะถูกใช้เป็นบริบทตอนแปล')
+        guide.setWordWrap(True)
+        layout.addWidget(guide)
+        self.sources = QListWidget()
+        self.sources.setMaximumHeight(110)
+        self.sources.setAccessibleName('แหล่งข้อมูลแนะนำ')
+        layout.addWidget(self.sources)
+        row = QHBoxLayout()
+        self.research = QPushButton('อ่านและสรุปที่เลือก')
+        self.research.setObjectName('primary')
+        self.research.clicked.connect(self.research_selected)
+        row.addWidget(self.research)
+        self.remove_source = QPushButton('เอาแหล่งที่เพิ่มเองออก')
+        self.remove_source.clicked.connect(self.remove_selected_source)
+        row.addWidget(self.remove_source)
+        row.addStretch(1)
+        layout.addLayout(row)
+
         self.url = QLineEdit()
-        self.url.setPlaceholderText('URL แหล่งข้อมูลสาธารณะเกี่ยวกับเกม (ไม่บังคับ)')
-        self.fetch = QPushButton('อ่านแหล่งข้อมูล')
+        self.url.setPlaceholderText('URL แหล่งข้อมูลสาธารณะเกี่ยวกับเกม')
+        self.fetch = QPushButton('อ่านหน้านี้')
         self.fetch.clicked.connect(self.read_source)
+        self.keep_source = QPushButton('เพิ่มเข้ารายการ')
+        self.keep_source.setToolTip('เก็บ URL นี้ไว้ในรายการแหล่งข้อมูลแนะนำของเกมนี้')
+        self.keep_source.clicked.connect(self.add_source)
         row = QHBoxLayout()
         row.addWidget(self.url, 1)
+        row.addWidget(self.keep_source)
         row.addWidget(self.fetch)
         layout.addLayout(row)
-        self.permission = QCheckBox('ฉันมีสิทธิ์ใช้ข้อมูลสาธารณะจากแหล่งนี้')
+        self.permission = QCheckBox('ฉันมีสิทธิ์ใช้ข้อมูลสาธารณะจากแหล่งที่เลือก')
         layout.addWidget(self.permission)
         self.excerpt = QPlainTextEdit()
         self.excerpt.setReadOnly(True)
-        self.excerpt.setPlaceholderText('ตัวอย่างเนื้อหาจากแหล่งข้อมูล')
+        self.excerpt.setPlaceholderText('ตัวอย่างเนื้อหาจากหน้าที่อ่าน')
         self.excerpt.setMaximumHeight(92)
         layout.addWidget(self.excerpt)
         self.draft = QPushButton('ให้โมเดลสรุปเป็นโน้ต')
@@ -61,17 +131,22 @@ class LibraryPanel(QWidget):
         self.table.setHorizontalHeaderLabels(['โน้ต', 'แหล่งที่มา', 'วันที่', 'สถานะ'])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setMinimumHeight(180)
         layout.addWidget(self.table, 1)
         actions = QHBoxLayout()
-        approve = QPushButton('อนุมัติให้ใช้ตอนแปล')
+        approve = QPushButton('อนุมัติที่เลือก')
+        approve.setToolTip('เลือกได้หลายแถวด้วย Ctrl หรือ Shift')
         approve.clicked.connect(self.approve_selected)
         edit = QPushButton('คัดลอกไปแก้')
         edit.clicked.connect(self.copy_selected)
-        remove = QPushButton('ลบโน้ต')
+        remove = QPushButton('ลบที่เลือก')
         remove.clicked.connect(self.delete_selected)
-        for button in (approve, edit, remove):
+        self.suggest = QPushButton('เสนอคำศัพท์จากโน้ต')
+        self.suggest.setToolTip('ให้โมเดลหาชื่อเฉพาะในโน้ต แล้วเลือกเพิ่มเข้าคำศัพท์เกม')
+        self.suggest.clicked.connect(self.suggest_terms)
+        for button in (approve, edit, remove, self.suggest):
             actions.addWidget(button)
         layout.addLayout(actions)
         self.status = QLabel()
@@ -83,14 +158,106 @@ class LibraryPanel(QWidget):
         self.draft.setEnabled(False)
         self.setEnabled(self.store is not None)
 
-    def set_game(self, game, name):
+    def set_game(self, game, name, profile=None):
         self.game, self.game_name = game, name
+        self.profile = profile or {}
         self.url.clear()
         self.note.clear()
         self.permission.setChecked(False)
         self.status.clear()
         self.source_changed()
+        self.load_sources()
         self.refresh()
+
+    def load_sources(self):
+        self.sources.clear()
+        if self.store is None:
+            return
+        try:
+            saved = self.journal.game_sources(self.game)
+        except sqlite3.Error as error:
+            saved = []
+            self.status.setText(str(error))
+        for source in self.profile.get('sources', []):
+            if source.get('readable', True):
+                self.add_source_item(source['url'], source.get('scope', ''), built_in=True)
+        for url in saved:
+            self.add_source_item(url, 'เพิ่มเอง', built_in=False)
+
+    def add_source_item(self, url, scope, built_in):
+        item = QListWidgetItem(f'{url}  ·  {scope}' if scope else url)
+        item.setData(Qt.ItemDataRole.UserRole, url)
+        item.setData(Qt.ItemDataRole.UserRole + 1, built_in)
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        item.setCheckState(Qt.CheckState.Checked)
+        self.sources.addItem(item)
+
+    def checked_sources(self):
+        return [self.sources.item(row).data(Qt.ItemDataRole.UserRole) for row in range(self.sources.count())
+                if self.sources.item(row).checkState() == Qt.CheckState.Checked]
+
+    def add_source(self):
+        try:
+            url = source_url(self.url.text())
+            urls = self.journal.game_sources(self.game)
+            if url in urls or url in {source['url'] for source in self.profile.get('sources', [])}:
+                self.status.setText('URL นี้อยู่ในรายการแล้ว')
+                return
+            self.journal.set_game_sources(self.game, [*urls, url])
+        except (ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error))
+            return
+        self.load_sources()
+        self.status.setText('เพิ่มเข้ารายการแหล่งข้อมูลของเกมนี้แล้ว')
+
+    def remove_selected_source(self):
+        item = self.sources.currentItem()
+        if item is None or item.data(Qt.ItemDataRole.UserRole + 1):
+            self.status.setText('เลือกแหล่งที่เพิ่มเองก่อน แหล่งที่มากับโปรไฟล์เกมเอาออกไม่ได้')
+            return
+        try:
+            urls = [url for url in self.journal.game_sources(self.game) if url != item.data(Qt.ItemDataRole.UserRole)]
+            self.journal.set_game_sources(self.game, urls)
+        except sqlite3.Error as error:
+            self.status.setText(str(error))
+            return
+        self.load_sources()
+
+    def research_selected(self):
+        if self.worker is not None:
+            return
+        sources = self.checked_sources()
+        if not sources:
+            self.status.setText('ติ๊กเลือกแหล่งข้อมูลอย่างน้อยหนึ่งแหล่ง')
+            return
+        if not self.permission.isChecked():
+            self.status.setText('ติ๊กยืนยันสิทธิ์ใช้แหล่งข้อมูลก่อนอ่าน')
+            return
+        model, game = self.model(), self.game_name
+        try:
+            hints = tuple(self.journal.glossary(self.game, self.profile.get('glossary', {})))
+        except (ValueError, sqlite3.Error):
+            hints = tuple(self.profile.get('glossary', {}))
+        self.start_task(lambda: research_sources(sources, model, game, hints), self.store_research,
+                        f'กำลังอ่านและสรุป {len(sources)} แหล่ง…')
+
+    def store_research(self, result):
+        drafted, failed = result
+        today = date.today().isoformat()
+        count = 0
+        try:
+            for url, notes in drafted:
+                if notes:
+                    self.store.add_notes(self.game, notes, url, today)
+                    count += len(notes)
+        except (ValueError, sqlite3.Error) as error:
+            self.status.setText(str(error))
+            return
+        self.refresh()
+        message = [f'ได้โน้ตร่าง {count} ข้อจาก {len(drafted)} แหล่ง ตรวจแล้วกดอนุมัติที่เลือก']
+        for url, error in failed:
+            message.append(f'อ่านไม่ได้ {url} · {error}')
+        self.status.setText('\n'.join(message))
 
     def source_changed(self):
         self.origin = ''
@@ -107,7 +274,7 @@ class LibraryPanel(QWidget):
         if self.worker is not None:
             return
         if not self.permission.isChecked():
-            self.status.setText('ติ๊กยืนยันสิทธิ์ใช้แหล่งข้อมูลนี้ก่อนอ่าน')
+            self.status.setText('ติ๊กยืนยันสิทธิ์ใช้แหล่งข้อมูลก่อนอ่าน')
             return
         url = self.url.text()
         self.source_changed()
@@ -126,8 +293,8 @@ class LibraryPanel(QWidget):
             self.status.setText('บันทึกหรือล้างโน้ตที่ค้างอยู่ก่อนให้โมเดลสรุปใหม่')
             return
         text = self.excerpt.toPlainText()
-        model, game = self.model(), self.game_name
-        self.start_task(lambda: LocalClient().draft_notes(model, game, text), self.show_drafts)
+        model, game, hints = self.model(), self.game_name, tuple(self.profile.get('glossary', {}))
+        self.start_task(lambda: LocalClient().draft_source_notes(model, game, text, hints=hints), self.show_drafts)
 
     def show_drafts(self, drafts):
         if drafts:
@@ -136,8 +303,48 @@ class LibraryPanel(QWidget):
             self.note.setPlainText('\n'.join(drafts))
         self.status.setText('ตรวจโน้ตที่ได้ก่อนบันทึก' if drafts else 'โมเดลไม่พบข้อมูลพื้นฐานที่เหมาะจะเก็บ')
 
-    def start_task(self, operation, callback):
-        self.status.setText('กำลังทำงาน…')
+    def suggest_terms(self):
+        if self.worker is not None:
+            return
+        try:
+            notes = [note for _, note, _, _, _ in self.store.notes(self.game)]
+        except sqlite3.Error as error:
+            self.status.setText(str(error))
+            return
+        if not notes:
+            self.status.setText('ยังไม่มีโน้ต อ่านแหล่งข้อมูลหรือเขียนโน้ตก่อน')
+            return
+        model, game = self.model(), self.game_name
+        self.start_task(lambda: LocalClient().suggest_terms(model, game, notes), self.choose_terms,
+                        'กำลังหาชื่อเฉพาะในโน้ต…')
+
+    def choose_terms(self, terms):
+        try:
+            glossary = self.journal.glossary(self.game, self.profile.get('glossary', {}))
+        except (ValueError, sqlite3.Error) as error:
+            self.status.setText(f'อ่านคำศัพท์เกมไม่ได้ · {error}')
+            return
+        known = {term.casefold() for term in glossary}
+        terms = [term for term in terms if term.casefold() not in known]
+        if not terms:
+            self.status.setText('ไม่พบชื่อเฉพาะใหม่ที่ยังไม่อยู่ในคำศัพท์เกม')
+            return
+        dialog = TermDialog(terms, self)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        chosen = dialog.selected()
+        dialog.deleteLater()
+        if not accepted or not chosen:
+            self.status.setText('ยังไม่ได้เพิ่มคำศัพท์')
+            return
+        try:
+            self.journal.set_glossary(self.game, {**glossary, **{term: term for term in chosen}})
+        except sqlite3.Error as error:
+            self.status.setText(f'บันทึกคำศัพท์ไม่สำเร็จ · {error}')
+            return
+        self.status.setText(f'เพิ่ม {len(chosen)} คำเข้าคำศัพท์เกมแล้ว: {", ".join(chosen)}')
+
+    def start_task(self, operation, callback, message='กำลังทำงาน…'):
+        self.status.setText(message)
         self.setEnabled(False)
         self.worker = BackgroundTask(operation, self)
         self.busy.emit(True)
@@ -185,8 +392,11 @@ class LibraryPanel(QWidget):
             self.table.item(row, 0).setData(Qt.ItemDataRole.UserRole, note_id)
         self.table.resizeRowsToContents()
 
+    def selected_rows(self):
+        return sorted({index.row() for index in self.table.selectionModel().selectedRows()})
+
     def approve_selected(self):
-        self.update_note(self.store.approve)
+        self.update_notes(self.store.approve)
 
     def copy_selected(self):
         row = self.table.currentRow()
@@ -203,15 +413,19 @@ class LibraryPanel(QWidget):
         self.note.setPlainText(item.text())
 
     def delete_selected(self):
-        if self.table.currentRow() >= 0 and QMessageBox.question(self, 'ลบโน้ต', 'ลบโน้ตที่เลือกใช่ไหม?') == QMessageBox.StandardButton.Yes:
-            self.update_note(self.store.delete)
+        rows = self.selected_rows()
+        if rows and QMessageBox.question(self, 'ลบโน้ต', f'ลบโน้ตที่เลือก {len(rows)} รายการใช่ไหม?') == QMessageBox.StandardButton.Yes:
+            self.update_notes(self.store.delete)
 
-    def update_note(self, operation):
-        item = self.table.item(self.table.currentRow(), 0)
-        if item is not None:
-            try:
-                operation(self.game, item.data(Qt.ItemDataRole.UserRole))
-            except sqlite3.Error as error:
-                self.status.setText(str(error))
-                return
-            self.refresh()
+    def update_notes(self, operation):
+        rows = self.selected_rows()
+        if not rows:
+            self.status.setText('เลือกโน้ตในตารางก่อน กด Ctrl หรือ Shift เพื่อเลือกหลายแถว')
+            return
+        try:
+            for row in rows:
+                operation(self.game, self.table.item(row, 0).data(Qt.ItemDataRole.UserRole))
+        except sqlite3.Error as error:
+            self.status.setText(str(error))
+            return
+        self.refresh()

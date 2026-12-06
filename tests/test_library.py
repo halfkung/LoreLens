@@ -1,12 +1,13 @@
 import json
 import socket
+import ssl
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lorelens.core import LocalClient, load_profile
-from lorelens.research import _read_url, _robots_allows, fetch_source, source_url
+from lorelens.core import LocalClient, load_profile, split_excerpts, verified_terms
+from lorelens.research import _PageText, _read_url, _robots_allows, _tls_context, fetch_source, source_url
 from lorelens.storage import Journal
 
 
@@ -35,7 +36,10 @@ class TestResearch(unittest.TestCase):
             response = transport.return_value.getresponse.return_value
             response.status = 404
             _read_url('https://example.com/')
-            transport.assert_called_once_with('example.com', 443, timeout=8)
+            transport.assert_called_once_with('example.com', 443, timeout=8, context=_tls_context())
+            context = _tls_context()
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            self.assertTrue(context.check_hostname)
             transport.return_value._create_connection(('example.com', 443), 8, None)
             connect.assert_called_once_with(('93.184.216.34', 443), 8, None)
 
