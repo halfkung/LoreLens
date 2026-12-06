@@ -151,7 +151,7 @@ class TestRehearsal(unittest.TestCase):
             dialog.frames = [frame, frame]
             images = []
 
-            def translate(model, profile, image, journal):
+            def translate(model, profile, image, **kwargs):
                 images.append(image)
                 return TranslationResult('Hold the line.', 'ยึดแนวไว้')
 
@@ -187,3 +187,20 @@ class TestRehearsal(unittest.TestCase):
             self.wait_for(lambda: self.dialog.worker is None)
         self.assertIs(self.dialog.current_image, self.dialog.frames[0])
         self.assertFalse(self.dialog.choose_region.isEnabled())
+
+    def test_previous_frame_is_context_for_next_frame_and_restart_clears_it(self):
+        contexts = []
+
+        def translate(model, profile, image, **kwargs):
+            contexts.append([line['source'] for line in kwargs['recent']])
+            return TranslationResult(f'line {len(contexts)}', 'บรรทัด')
+
+        with patch.object(LocalClient, 'translate_result', side_effect=translate):
+            self.dialog.reading_ms = 60000
+            self.dialog.restart()
+            self.wait_for(lambda: self.dialog.worker is None)
+            self.dialog.advance()
+            self.wait_for(lambda: self.dialog.worker is None)
+            self.dialog.restart()
+            self.wait_for(lambda: self.dialog.worker is None)
+        self.assertEqual(contexts, [[], ['line 1'], []])

@@ -10,7 +10,7 @@ from urllib.error import HTTPError, URLError
 from PIL import Image
 
 from lorelens.core import (
-    BASE, NO_TEXT, PROMPT_BYTES, UNCLEAR, Journal, LocalClient, load_profile, payload, protect_glossary,
+    BASE, NO_TEXT, PROMPT_BYTES, UNCLEAR, RecentLines, TranslationResult, Journal, LocalClient, load_profile, payload, protect_glossary,
     read_screenshot, render_screenshot,
 )
 from lorelens.storage import crop_from_region, region_from_crop
@@ -69,6 +69,33 @@ class TestCore(unittest.TestCase):
         self.assertEqual(markers, {'[NAME_1]': ('Daeva', 'ผู้พิทักษ์')})
         self.assertNotIn('reviewed_dialogue', data)
         self.assertNotIn('observed_events', data)
+
+    def test_recent_lines_keep_last_three_successful_results_only(self):
+        recent = RecentLines()
+        for index in range(4):
+            self.assertTrue(recent.add(TranslationResult(f'line {index}', f'บรรทัด {index}')))
+        self.assertFalse(recent.add(TranslationResult('', NO_TEXT, 'no_text')))
+        self.assertFalse(recent.add(TranslationResult('Wait [อ่านไม่ชัด]', 'รอ', 'unclear')))
+        self.assertEqual([line['source'] for line in recent.snapshot()], ['line 1', 'line 2', 'line 3'])
+        recent.drop_last()
+        self.assertEqual(len(recent), 2)
+        recent.clear()
+        self.assertEqual(recent.snapshot(), ())
+
+    def test_previous_lines_reach_prompt_within_budget(self):
+        recent = [{'source': 'Mira lost her compass.', 'translation': 'มิราทำเข็มทิศหาย'},
+                  {'source': 'x' * 500, 'translation': 'ก' * 500},
+                  {'source': 'Who took it?', 'translation': 'ใครเอาไป'},
+                  {'source': 'The scout.', 'translation': 'หน่วยสอดแนม'}]
+        request = payload('gemma3:4b', load_profile(), text='Give it back to her.', recent=recent)
+        system, user = [message['content'] for message in request['messages']]
+        self.assertIn('previous_lines', system)
+        self.assertLessEqual(len((system + user).encode('utf-8')), PROMPT_BYTES)
+        lines = json.loads(user.partition('\n')[2])['previous_lines']
+        self.assertEqual([line['source'] for line in lines][-2:], ['Who took it?', 'The scout.'])
+        self.assertNotIn('Mira lost her compass.', [line['source'] for line in lines])
+        plain = payload('gemma3:4b', load_profile(), text='Give it back to her.')
+        self.assertNotIn('previous_lines', plain['messages'][0]['content'])
 
     def test_glossary_prefers_longer_terms_and_avoids_marker_collisions(self):
         source = 'Captain Mira and MIRA see [NAME_1]. Mira waits.'
@@ -227,6 +254,16 @@ class TestLocalClient(unittest.TestCase):
         self.client.opener.open.return_value = self.response('[NAME_1]')
         self.assertEqual(self.client.translate(model='gemma3:4b', profile=load_profile(), text='Daeva'), 'Daeva')
         self.client.opener.open.assert_called_once()
+
+    def test_image_translation_uses_previous_lines_only_in_text_stage(self):
+        recent = ({'source': 'Mira lost her compass.', 'translation': 'มิราทำเข็มทิศหาย'},)
+        with patch.object(self.client, '_chat', side_effect=['Give it back to her.', 'คืนให้เธอ']) as chat:
+            self.client.translate_result('gemma3:4b', load_profile(), image=b'abc', recent=recent)
+        vision, text = [call.args[0] for call in chat.call_args_list]
+        self.assertNotIn('previous_lines', json.dumps(vision, ensure_ascii=False))
+        data = json.loads(text['messages'][1]['content'].partition('\n')[2])
+        self.assertEqual(data['previous_lines'], [{'source': 'Mira lost her compass.', 'thai': 'มิราทำเข็มทิศหาย'}])
+        self.assertEqual(data['current_text'], 'Give it back to her.')
 
     def test_missing_glossary_terms_and_unclear_text_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -255,7 +255,7 @@ class TestWindow(unittest.TestCase):
                    return_value=TranslationResult('Wait, Dadeva.', 'รอก่อน Dadeva')) as translate:
             self.click(window.go)
             self.wait_for_worker()
-            self.assertEqual(set(translate.call_args.kwargs), {'model', 'profile', 'text', 'image', 'journal'})
+            self.assertEqual(set(translate.call_args.kwargs), {'model', 'profile', 'text', 'image', 'journal', 'recent'})
             self.assertIs(translate.call_args.kwargs['journal'], window.journal)
             window.transcript.setPlainText('Wait, Daeva.')
             self.click(window.retranslate)
@@ -305,3 +305,45 @@ class TestWindow(unittest.TestCase):
         with patch.object(QFileDialog, 'getOpenFileName', return_value=(str(second), '')):
             self.click(window.choose)
         self.assertIsNone(window.image_crop)
+
+    def test_last_three_lines_are_context_until_new_scene_or_game_switch(self):
+        window = self.window
+        results = [TranslationResult(f'Line {index}.', f'บรรทัด {index}') for index in range(4)]
+        with patch('lorelens.app.LocalClient.translate_result', side_effect=results) as translate:
+            for index in range(4):
+                window.source.setPlainText(f'Line {index}.')
+                self.click(window.go)
+                self.wait_for_worker()
+            self.assertEqual([line['source'] for line in translate.call_args.kwargs['recent']],
+                             ['Line 0.', 'Line 1.', 'Line 2.'])
+        self.assertEqual(window.context_label.text(), 'จำบทก่อนหน้า 3/3 บรรทัด')
+
+        with patch('lorelens.app.LocalClient.translate_result',
+                   return_value=TranslationResult('Line 3 fixed.', 'บรรทัด 3 แก้แล้ว')) as translate:
+            window.transcript.setPlainText('Line 3 fixed.')
+            self.click(window.retranslate)
+            self.wait_for_worker()
+            self.assertEqual([line['source'] for line in translate.call_args.kwargs['recent']],
+                             ['Line 1.', 'Line 2.'])
+        self.assertEqual(window.recent.snapshot()[-1]['source'], 'Line 3 fixed.')
+
+        with patch('lorelens.app.LocalClient.translate_result',
+                   return_value=TranslationResult('', NO_TEXT, 'no_text')) as translate:
+            window.image = b'image'
+            self.click(window.go)
+            self.wait_for_worker()
+        self.assertEqual(len(window.recent), 3)
+        self.click(window.new_scene)
+        self.assertEqual(len(window.recent), 0)
+        self.assertFalse(window.new_scene.isEnabled())
+        with patch('lorelens.app.LocalClient.translate_result',
+                   return_value=TranslationResult('Hello.', 'สวัสดี')) as translate:
+            window.image = None
+            window.source.setPlainText('Hello.')
+            self.click(window.go)
+            self.wait_for_worker()
+            self.assertEqual(translate.call_args.kwargs['recent'], ())
+        other = window.journal.library.add_game('Ember Roads')
+        window.add_game_profile(other, 'Ember Roads')
+        window.game.setCurrentIndex(window.game.findData(other))
+        self.assertEqual(len(window.recent), 0)

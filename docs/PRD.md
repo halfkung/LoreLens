@@ -5,7 +5,7 @@ Help the player understand dialogue and quests in Thai while playing games on Wi
 | ID | Priority | Requirement | Acceptance |
 |---|---|---|---|
 | LL-01 | P0 | Local vision + pasted text | User-selected screenshot or text translated by locally installed vision model; no cloud API or separate OCR. |
-| LL-02 | Removed 2026-12-06 | Session memory | Removed at the user's direction. Each translation stands alone; context comes from the game glossary and library. |
+| LL-02 | P1 | Short scene context | Saved session memory was removed at the user's direction. The last 3 successful lines are kept in memory only and sent as context to resolve speakers and pronouns. Cleared by a new-scene button, game switch or app close. Nothing is written to disk. |
 | LL-03 | P0 | AION 2 seed profile | Intro facts, glossary, source URLs, no future plot. |
 | LL-04 | P0 | Error handling | Empty/invalid input, missing model, timeout, no visible dialogue; no fabricated success. |
 | LL-05 | P0 | Performance | Report cold/warm latency; record RAM/VRAM before and during test; no game performance claims until measured. |

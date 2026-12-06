@@ -6,7 +6,7 @@ Personal Windows desktop project for AION 2. See [milestone status](docs/STATUS.
 - **เลือกบริเวณซับ** once per game. LoreLens remembers the area as a fraction of the image and crops later screenshots of that game automatically, so menus and HUD text stay out of the request. **ใช้ภาพเต็ม** clears it.
 - **Library** lets you switch game profiles, edit a game-specific glossary and review introductory source notes. Approved relevant notes are retrieved locally for translation.
 - **Add game** lists installed games from Steam and Epic on Windows. Select one to use its profile, or choose **Add by name** for games that the list did not find.
-- Each translation stands alone. LoreLens does not keep dialogue history or story progress; game context comes from the glossary and approved notes in the game library.
+- The last 3 successfully translated lines are sent as context so the model can tell who "he" or "her" refers to. They stay in memory only and are cleared by **เริ่มฉากใหม่**, switching games or closing the app. LoreLens does not save dialogue history or story progress; other game context comes from the glossary and approved notes in the game library.
 - Editable source transcription and Thai translation. Correct a misread source and translate it again.
 - **ลองซับบนภาพ** plays saved frames in order with the Thai caption above the original subtitle and reports how many captions arrived in time.
 - **Settings** lets you set the startup game and model and check the local Ollama connection.

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from .appearance import ScreenshotPreview
-from .core import LocalClient, read_screenshot, render_screenshot
+from .core import LocalClient, RecentLines, read_screenshot, render_screenshot
 from .crop import CropDialog
 from .storage import crop_from_region, region_from_crop
 from .task import BackgroundTask
@@ -54,6 +54,8 @@ class RehearsalDialog(QDialog):
                 self.region = None
         self.current_original = None
         self.current_crop = None
+        self.recent = RecentLines()
+        self.recent_index = None
         self.frames = demo_frames()
         self.index = -1
         self.generation = 0
@@ -147,6 +149,7 @@ class RehearsalDialog(QDialog):
     def restart(self):
         self.index = -1
         self.outcomes = {}
+        self.recent.clear()
         self.advance()
 
     def choose_files(self):
@@ -210,9 +213,9 @@ class RehearsalDialog(QDialog):
     def translate_current(self):
         self.active_generation = self.generation
         image = self.current_image
-        model, profile, journal = self.model, self.profile, self.journal
+        model, profile, journal, recent = self.model, self.profile, self.journal, self.recent.snapshot()
         self.worker = BackgroundTask(lambda: LocalClient().translate_result(
-            model, profile, image=image, journal=journal), self)
+            model, profile, image=image, journal=journal, recent=recent), self)
         self.worker.ready.connect(self.show_result)
         self.worker.failed.connect(self.show_error)
         self.worker.finished.connect(self.worker_finished)
@@ -222,6 +225,8 @@ class RehearsalDialog(QDialog):
     def show_result(self, result):
         if self.ended or self.active_generation != self.generation:
             return
+        if self.recent.add(result):
+            self.recent_index = self.index
         self.outcomes[self.index] = ('blank' if result.status == 'no_text' else 'shown',
                                      time.monotonic() - self.shown_at)
         message = {'ok': 'แปลแล้ว', 'unclear': 'อ่านข้อความบางส่วนไม่ชัด',
@@ -287,6 +292,10 @@ class RehearsalDialog(QDialog):
                     self.status.setText(f'จำบริเวณซับไม่สำเร็จ · {error}')
                     return
             self.region = region
+        if self.recent_index == self.index:
+            # This frame is translated again, so its earlier result must not become its own context.
+            self.recent.drop_last()
+            self.recent_index = None
         self.index -= 1
         self.advance()
 

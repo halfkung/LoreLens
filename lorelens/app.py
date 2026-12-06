@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 from PIL import Image
 from .appearance import ScreenshotPreview, apply_theme
-from .core import Journal, LocalClient, MODELS, load_profile, read_screenshot, render_screenshot
+from .core import Journal, LocalClient, MODELS, RecentLines, load_profile, read_screenshot, render_screenshot
 from .crop import CropDialog
 from .game_picker import GamePicker
 from .library_panel import LibraryPanel
@@ -131,6 +131,8 @@ class Window(QWidget):
         self.image_crop = None
         self.region = None
         self.result = None
+        self.recent = RecentLines()
+        self.result_in_context = False
         self.model_check = None
         self.rehearsal_dialog = None
         self.installed_models = None
@@ -187,6 +189,14 @@ class Window(QWidget):
         layout.setContentsMargins(0, 9, 0, 0)
         layout.setSpacing(11)
         row = QHBoxLayout()
+        self.context_label = QLabel()
+        self.context_label.setToolTip('บรรทัดที่แปลล่าสุดจะส่งไปเป็นบริบทให้โมเดลรู้ว่าใครพูดถึงใคร '
+                                      'เก็บไว้ในหน่วยความจำเท่านั้น ปิดแอปหรือเปลี่ยนเกมแล้วหายไป')
+        row.addWidget(self.context_label)
+        self.new_scene = QPushButton('เริ่มฉากใหม่')
+        self.new_scene.setToolTip('ล้างบรรทัดก่อนหน้าที่จำไว้ ใช้เมื่อเปลี่ยนฉากหรือบทสนทนาใหม่')
+        self.new_scene.clicked.connect(self.start_new_scene)
+        row.addWidget(self.new_scene)
         row.addStretch(1)
         self.model = QComboBox()
         set_model_choices(self.model, None, preferences.get('model', MODELS[0]))
@@ -267,6 +277,7 @@ class Window(QWidget):
         QShortcut(QKeySequence('Ctrl+O'), self.translator, activated=self.choose.click)
         QShortcut(QKeySequence('Ctrl+Return'), self.translator, activated=self.go.click)
         self.update_image_actions()
+        self.update_context_label()
         if journal_error is not None:
             self.glossary.setEnabled(False)
             self.status.setText(f'เปิดไฟล์ข้อมูลในเครื่องไม่ได้ ยังแปลได้ตามปกติ · {journal_error}')
@@ -430,6 +441,9 @@ class Window(QWidget):
                 self.game.blockSignals(False)
                 return
         self.result = None
+        self.recent.clear()
+        self.result_in_context = False
+        self.update_context_label()
         self.profile = self.profiles[identifier]
         self.setWindowTitle(f'LoreLens · {self.profile["name"]}')
         self.source.clear()
@@ -554,10 +568,24 @@ class Window(QWidget):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.status.setText('บันทึกคำศัพท์เกมแล้ว จะใช้ตั้งแต่การแปลครั้งถัดไป')
 
+    def update_context_label(self):
+        self.context_label.setText(f'จำบทก่อนหน้า {len(self.recent)}/{self.recent.size} บรรทัด')
+        self.new_scene.setEnabled(self.worker is None and len(self.recent) > 0)
+
+    def start_new_scene(self):
+        self.recent.clear()
+        self.result_in_context = False
+        self.update_context_label()
+        self.status.setText('ล้างบทก่อนหน้าแล้ว บรรทัดถัดไปจะแปลเป็นฉากใหม่')
+
     def translate(self):
         self.start_translation(self.source.toPlainText().strip(), self.image)
 
     def translate_edited_source(self):
+        # The edited source corrects the last line, so its misread version must not be context for itself.
+        if self.result_in_context and self.worker is None:
+            self.recent.drop_last()
+            self.result_in_context = False
         self.start_translation(self.transcript.toPlainText().strip(), None)
 
     def start_translation(self, text, image):
@@ -581,10 +609,11 @@ class Window(QWidget):
         self.output.clear()
         self.status.setText('กำลังแปลในเครื่อง…')
         self.worker = Worker(dict(model=self.model.currentText(), profile=profile, text=text,
-                                  image=image, journal=self.journal), self)
+                                  image=image, journal=self.journal, recent=self.recent.snapshot()), self)
         self.update_game_actions()
         self.update_image_actions()
         self.update_retranslate()
+        self.update_context_label()
         self.worker.finished_result.connect(self.success)
         self.worker.failed.connect(self.failure)
         self.worker.finished.connect(self.finish_translation)
@@ -592,6 +621,7 @@ class Window(QWidget):
 
     def success(self, result, seconds):
         self.result = result
+        self.result_in_context = self.recent.add(result)
         self.transcript.setPlainText(result.source)
         self.output.setPlainText(result.translation)
         messages = [f'แปลเสร็จใน {seconds:.2f} วินาที']
@@ -615,6 +645,7 @@ class Window(QWidget):
         self.update_image_actions()
         self.glossary.setEnabled(self.journal is not None)
         self.update_retranslate()
+        self.update_context_label()
 
     def update_retranslate(self):
         self.retranslate.setEnabled(self.worker is None and bool(self.transcript.toPlainText().strip()))

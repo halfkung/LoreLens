@@ -170,3 +170,9 @@
 ### Verification
 
 - `python -m unittest discover -s tests -v` passed 63 tests and `python -m compileall -q lorelens tests` passed. Tests cover per-game region storage and resolution scaling, automatic cropping of the next frame, region isolation between games, rehearsal cropping and caption placement, demo frames ignoring the region, and requests carrying no dialogue history.
+
+### Three-line scene context
+
+- At the user's direction, translation again sends the last three successfully translated lines as `previous_lines`, following the pattern of LLM game translators such as [Game-Changing Translator](https://github.com/tomkam1702/OCR-Translator) (0–5 previous subtitles) and [RSTGameTranslation](https://thanhkeke97.github.io/RSTGameTranslation) (configurable previous text with a clear-context control). The lines are kept in memory only. **เริ่มฉากใหม่**, switching games, restarting a rehearsal or closing the app clears them. Blank, unclear and failed results are not added, and **แปลต้นฉบับอีกครั้ง** replaces the misread line instead of using it as its own context. The vision transcription stage does not receive them.
+- Real local `gemma4:e2b` on 2026-12-06 compared three synthetic pronoun cases with and without two preceding lines. Latency stayed between 0.11 and 0.20 s warm in both modes. Two cases produced the same Thai pronoun choice either way. In the third, the context version rendered `before nightfall` as `คืนนี้ก่อนที่ฟ้าจะมืด`, adding "tonight", while the version without context was also awkward. This small sample shows no measured quality gain yet. Ambiguous real dialogue is needed to judge it.
+- `python -m unittest discover -s tests -v` passed 68 tests and `python -m compileall -q lorelens tests` passed. Added tests cover the three-line limit, skipped blank and unclear results, prompt budget trimming, text-stage-only use, source correction, new scene, game switch and rehearsal restart.
