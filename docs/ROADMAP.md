@@ -12,7 +12,7 @@ Review each milestone before the next one. Use existing real-game material and s
 ## Desktop UI plan
 
 1. Keep game and local model visible. Put screenshot and paste controls on the left, with editable Thai and source text on the right.
-2. Use a separate Library tab for game research. Keep approval and sources visible where the user makes decisions.
+2. Use a separate Library page in the sidebar menu for game research. Keep approval and sources visible where the user makes decisions.
 3. Use consistent keyboard access, text contrast, spacing and button hierarchy. Verify the layout on Windows at standard and increased scaling.
 4. Ship startup preferences, an Ollama diagnostics check and a source archive with pinned dependencies for the standalone release. Live capture and overlay require the applicable permission and a separate decision.
 

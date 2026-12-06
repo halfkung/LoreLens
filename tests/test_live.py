@@ -382,7 +382,7 @@ class TestLivePanel(unittest.TestCase):
         self.panel.start_button.click()
         self.assertTrue(self.panel.session.running)
         self.assertEqual(self.journal.live_consent('aion2')['version'], 1)
-        self.assertEqual(len(self.panel.hotkeys.ids), 3)
+        self.assertEqual(len(self.panel.hotkeys.ids), 4)
         self.panel.start_button.click()
         self.assertFalse(self.panel.session.running)
         self.assertEqual(self.panel.hotkeys.ids, {}, 'hotkeys are released when live mode stops')
@@ -448,6 +448,52 @@ class TestLivePanel(unittest.TestCase):
         self.assertIn('&lt;b&gt;x&lt;/b&gt;', text)
         self.assertNotIn('javascript', text)
         self.assertTrue(policy_links(load_profile()))
+
+
+    def test_preset_region_and_region_hotkey_reset_change_tracking(self):
+        self.journal.set_live_region('aion2', None, None)
+        self.panel.set_game('aion2', 'AION 2', self.profile)
+        self.panel.session.reference = object()
+        self.panel.session.last_result = object()
+        self.panel.preset.click()
+        saved = self.journal.live_region('aion2')
+        self.assertEqual(saved[1], (0.12, 0.78, 0.88, 0.95))
+        self.assertIsNone(self.panel.session.reference, 'a new area starts change tracking again')
+        self.assertIsNone(self.panel.session.last_result)
+        self.assertIn('Ctrl+Alt+R', self.panel.status.text())
+        self.assertIsNone(self.journal.live_region('other'))
+        with patch('lorelens.live_panel.pick_screen_region', return_value=('screen-2', (0.2, 0.6, 0.8, 0.7))),                 patch.object(self.panel.window(), 'showMinimized') as minimized:
+            self.panel.hotkeys.triggered.emit('region')
+            QTest.qWait(20)
+        minimized.assert_not_called()
+        self.assertEqual(self.journal.live_region('aion2')[0], 'screen-2')
+        with patch('lorelens.live_panel.pick_screen_region', return_value=None):
+            self.panel.hotkeys.triggered.emit('region')
+            QTest.qWait(20)
+        self.assertEqual(self.journal.live_region('aion2')[0], 'screen-2', 'cancel keeps the old area')
+
+    def test_hotkey_dialog_rejects_invalid_and_duplicate_shortcuts(self):
+        from lorelens.hotkeys import DEFAULT_HOTKEYS
+        from lorelens.live_panel import HotkeyDialog
+        dialog = HotkeyDialog(None, {'translate': 'Ctrl+Alt+T'})
+        self.addCleanup(dialog.deleteLater)
+        dialog.edits['auto'].setKeySequence('Ctrl+Alt+T')
+        dialog.check()
+        self.assertEqual(dialog.result(), 0)
+        self.assertIn('ไม่ซ้ำ', dialog.error.text())
+        dialog.edits['auto'].setKeySequence('Shift+A')
+        dialog.check()
+        self.assertIn('Ctrl หรือ Alt', dialog.error.text())
+        dialog.restore_defaults()
+        self.assertEqual(dialog.bindings(), DEFAULT_HOTKEYS)
+        dialog.check()
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        self.journal.set_live_consent('aion2', 1, '2026-12-07')
+        self.panel.start_button.click()
+        changed = dict(DEFAULT_HOTKEYS, translate='Ctrl+Alt+F9')
+        self.panel.save_hotkeys(changed)
+        self.assertEqual(self.journal.hotkeys(), changed)
+        self.assertEqual(len(self.panel.hotkeys.ids), 4, 'new shortcuts are registered while running')
 
 
 if __name__ == '__main__':

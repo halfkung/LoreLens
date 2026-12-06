@@ -239,3 +239,21 @@
 ### Verification
 
 - `python -m unittest discover -s tests -v` passed 107 tests and `python -m compileall -q lorelens tests` passed. Added `tests/test_live.py` covers change and typing detection, hotkey reuse, automatic mode waiting for settled text, latest-frame-only while busy, late results after stop, repeated errors stopping automatic mode, no-text and black-area handling, model warm-up, per-game consent and revoke, region/overlay/hotkey storage and corrupt values, caption placement on a 125% screen with negative coordinates, hotkey parsing and conflicts, and that notice links are limited to web addresses and escaped.
+
+## 2026-12-07 UI redesign
+
+### What changed
+
+- Tabs were replaced by a left sidebar: game and **+ เพิ่มเกม**, the page menu (**แปลสด**, **แปลภาพและข้อความ**, **คลังข้อมูลเกม**), a live-state pill, the model with an Ollama pill (กำลังตรวจ / พร้อมใช้ / ไม่พบโมเดล Gemma / เชื่อมต่อ Ollama ไม่ได้) and **ตั้งค่าและตรวจระบบ**.
+- **แปลสด** page: a status card with one big start/stop button, translate-now, automatic and new-scene buttons; a numbered first-time setup (subtitle area, consent, Borderless tip) that marks finished steps; caption settings; the latest Thai line; and the hotkeys shown as keycaps with a **ตั้งปุ่มลัด** dialog that rejects shortcuts without Ctrl/Alt and duplicates.
+- New **ซับกลางล่างจอ** preset (12–88% wide, 78–95% high on the primary screen) so live mode can start before the game opens, and a fourth hotkey `Ctrl+Alt+R` that re-picks the area while playing without minimizing LoreLens. A new area resets change tracking.
+- **คลังข้อมูลเกม** page: step 1 reads sources, step 2 reviews and approves notes, and manual notes / single-page reading are in a collapsible section that opens when it gets content.
+- Columns stack vertically below 880 px of content width.
+
+### Verification
+
+- `python -m unittest discover -s tests -v` passed 110 tests and `python -m compileall -q lorelens tests` passed. New tests cover the preset area and region hotkey (including cancel and per-game isolation), the hotkey dialog validation and re-registration while running, sidebar navigation and column stacking.
+- Offscreen screenshots of every page at 1160×780 and 740×600 were reviewed. At 1160×780 every page fits without scrolling (live page 767 px of 780). The Ollama pill showed พร้อมใช้ after a real check against the local Ollama.
+- Rebuilt `dist/LoreLens-Windows-x64.zip`. The exe opened as `LoreLens · AION 2` with Python removed from PATH and isolated application data, created the journal and closed with exit code 0.
+- Not verified: the new layout at 125%/150% scaling on a physical display and a physical `Ctrl+Alt+R` press while a game has focus.
+

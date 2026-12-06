@@ -6,12 +6,12 @@ from pathlib import Path
 from PySide6.QtCore import QThread, QTimer, Signal, Qt
 from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
-    QFrame, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QTableWidget,
-    QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QApplication, QBoxLayout, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
+    QFrame, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QStackedWidget, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 from PIL import Image
-from .appearance import ScreenshotPreview, apply_theme
+from .appearance import ScreenshotPreview, apply_theme, card, page_header, set_state
 from .core import (
     Journal, LocalClient, MODELS, RecentLines, caption_fingerprint, load_profile, read_screenshot, render_screenshot,
     same_caption,
@@ -24,6 +24,9 @@ from .rehearsal import RehearsalDialog
 from .settings_panel import SettingsDialog, set_model_choices
 from .storage import crop_from_region, journal_path, region_from_crop
 from .task import BackgroundTask
+
+
+WIDE_CONTENT = 880  # content width (px) below which page columns stack vertically
 
 
 class GlossaryDialog(QDialog):
@@ -151,85 +154,102 @@ class Window(QWidget):
         except (OSError, sqlite3.Error) as error:
             self.journal = None
             journal_error = str(error)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 16, 22, 16)
-        layout.setSpacing(13)
-        game_row = QHBoxLayout()
-        title_area = QVBoxLayout()
-        title_area.setSpacing(0)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        sidebar = QFrame()
+        sidebar.setObjectName('sidebar')
+        sidebar.setFixedWidth(236)
+        self.sidebar = sidebar
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(18, 22, 18, 18)
+        side.setSpacing(8)
         brand = QLabel('LoreLens')
         brand.setObjectName('brand')
-        title_area.addWidget(brand)
-        self.live_status = QLabel('แปลสดปิดอยู่')
-        self.live_status.setObjectName('liveStatus')
-        title_area.addWidget(self.live_status)
-        game_row.addLayout(title_area)
-        game_row.addStretch(1)
+        side.addWidget(brand)
+        tagline = QLabel('แปลซับเกมเป็นไทยด้วยโมเดลในเครื่อง')
+        tagline.setObjectName('tagline')
+        tagline.setWordWrap(True)
+        side.addWidget(tagline)
+        side.addSpacing(16)
+        side.addWidget(self.side_label('เกมที่เล่น'))
         self.game = QComboBox()
-        self.game.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.game.setMinimumContentsLength(12)
+        self.game.setAccessibleName('เกมที่เล่น')
         self.profiles = {self.profile['id']: self.profile}
         self.game.addItem(self.profile['name'], self.profile['id'])
-        self.add_game = QPushButton('เพิ่มเกม')
+        side.addWidget(self.game)
+        self.add_game = QPushButton('+ เพิ่มเกม')
+        self.add_game.setObjectName('link')
+        self.add_game.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_game.clicked.connect(self.create_game)
         self.add_game.setEnabled(self.journal is not None)
+        side.addWidget(self.add_game)
         if self.journal is not None:
             for identifier, name in self.journal.library.games():
                 self.add_game_profile(identifier, name)
-        self.settings = QPushButton('ตั้งค่า')
+        side.addSpacing(14)
+        side.addWidget(self.side_label('เมนู'))
+        self.nav = QButtonGroup(self)
+        self.nav.setExclusive(True)
+        self.nav_buttons = []
+        self.nav_area = QVBoxLayout()
+        self.nav_area.setSpacing(4)
+        side.addLayout(self.nav_area)
+        side.addStretch(1)
+        self.live_status = QLabel('แปลสดปิดอยู่')
+        self.live_status.setObjectName('pill')
+        side.addWidget(self.live_status, 0, Qt.AlignmentFlag.AlignLeft)
+        side.addSpacing(10)
+        side.addWidget(self.side_label('โมเดลในเครื่อง'))
+        self.model = QComboBox()
+        self.model.setAccessibleName('โมเดลในเครื่อง')
+        self.model.setToolTip('โมเดล Gemma ใน Ollama ที่ใช้แปลทุกหน้า')
+        set_model_choices(self.model, None, preferences.get('model', MODELS[0]))
+        side.addWidget(self.model)
+        self.model_state = QLabel('กำลังตรวจ Ollama…')
+        self.model_state.setObjectName('pill')
+        side.addWidget(self.model_state, 0, Qt.AlignmentFlag.AlignLeft)
+        side.addSpacing(8)
+        self.settings = QPushButton('ตั้งค่าและตรวจระบบ')
+        self.settings.setObjectName('ghost')
         self.settings.clicked.connect(self.open_settings)
+        side.addWidget(self.settings)
+        root.addWidget(sidebar)
+        self.pages = QStackedWidget()
+        root.addWidget(self.pages, 1)
+
+        self.live_page = LivePanel(self.journal, self.model.currentText, self.current_glossary_profile, self)
+        self.live_page.state.connect(self.show_live_state)
+        self.add_page(self.live_page, 'แปลสด')
+
         self.rehearsal = QPushButton('ลองซับบนภาพ')
         self.rehearsal.setObjectName('rehearsal')
         self.rehearsal.setToolTip('ดูซับไทยบนชุดภาพตัวอย่างหรือภาพเกมที่บันทึกไว้')
         self.rehearsal.clicked.connect(self.open_rehearsal)
-        self.model = QComboBox()
-        self.model.setToolTip('โมเดล Gemma ในเครื่องที่ใช้แปลทุกแท็บ')
-        set_model_choices(self.model, None, preferences.get('model', MODELS[0]))
-        game_row.addWidget(QLabel('เกม'))
-        game_row.addWidget(self.game)
-        game_row.addWidget(self.add_game)
-        game_row.addWidget(QLabel('โมเดล'))
-        game_row.addWidget(self.model)
-        game_row.addWidget(self.rehearsal)
-        game_row.addWidget(self.settings)
-        layout.addLayout(game_row)
-        self.tabs = QTabWidget()
-        layout.addWidget(self.tabs)
-        self.live_page = LivePanel(self.journal, self.model.currentText, self.current_glossary_profile, self)
-        self.live_page.state.connect(self.live_status.setText)
-        self.add_scroll_tab(self.live_page, 'แปลสด')
-        self.translator = QWidget()
-        self.add_scroll_tab(self.translator, 'แปลบทพูด')
-        layout = QVBoxLayout(self.translator)
-        layout.setContentsMargins(0, 9, 0, 0)
-        layout.setSpacing(11)
-        row = QHBoxLayout()
-        self.context_label = QLabel()
-        self.context_label.setToolTip('บรรทัดที่แปลล่าสุดจะส่งไปเป็นบริบทให้โมเดลรู้ว่าใครพูดถึงใคร '
-                                      'เก็บไว้ในหน่วยความจำเท่านั้น ปิดแอปหรือเปลี่ยนเกมแล้วหายไป')
-        row.addWidget(self.context_label)
-        self.new_scene = QPushButton('เริ่มฉากใหม่')
-        self.new_scene.setToolTip('ล้างบรรทัดก่อนหน้าที่จำไว้ ใช้เมื่อเปลี่ยนฉากหรือบทสนทนาใหม่')
-        self.new_scene.clicked.connect(self.start_new_scene)
-        row.addWidget(self.new_scene)
-        row.addStretch(1)
         self.glossary = QPushButton('คำศัพท์เกม')
         self.glossary.setToolTip('กำหนดคำแปลหรือเก็บชื่อเฉพาะตามต้นฉบับ')
         self.glossary.clicked.connect(self.edit_glossary)
-        row.addWidget(self.glossary)
-        layout.addLayout(row)
+        self.translator = QWidget()
+        self.translator.setObjectName('page')
+        self.add_page(self.translator, 'แปลภาพและข้อความ')
+        layout = QVBoxLayout(self.translator)
+        layout.setContentsMargins(28, 22, 28, 18)
+        layout.setSpacing(14)
+        layout.addWidget(page_header('แปลภาพและข้อความ', 'เปิดภาพหน้าจอที่บันทึกไว้หรือวางข้อความ แล้วแปลเป็นไทย',
+                                     (self.rehearsal, self.glossary)))
 
-        split = QSplitter(Qt.Orientation.Horizontal)
-        split.setChildrenCollapsible(False)
-        split.setHandleWidth(10)
-        input_card, inputs = self.workspace_card('ภาพและบทพูด')
-        output_card, results = self.workspace_card('คำแปลภาษาไทย')
-        split.addWidget(input_card)
-        split.addWidget(output_card)
-        split.setSizes([520, 540])
-        layout.addWidget(split, 1)
+        self.split = QSplitter(Qt.Orientation.Horizontal)
+        self.split.setChildrenCollapsible(False)
+        self.split.setHandleWidth(14)
+        input_card, inputs = card('ต้นฉบับ')
+        output_card, results = card('คำแปลภาษาไทย')
+        self.split.addWidget(input_card)
+        self.split.addWidget(output_card)
+        self.split.setSizes([500, 520])
+        layout.addWidget(self.split, 1)
 
         row = QHBoxLayout()
+        row.setSpacing(8)
         self.choose = QPushButton('เปิดไฟล์ภาพ')
         self.choose.setToolTip('เปิดภาพที่บันทึกไว้ในเครื่อง (Ctrl+O)')
         self.choose.clicked.connect(self.open_image)
@@ -237,20 +257,26 @@ class Window(QWidget):
         self.crop_image.setToolTip('ลากกรอบรอบซับ แอปจะจำบริเวณนี้ไว้ใช้กับภาพถัดไปของเกมนี้')
         self.crop_image.clicked.connect(self.edit_image_crop)
         self.clear_image = QPushButton('ล้างภาพ')
+        self.clear_image.setObjectName('ghost')
         self.clear_image.clicked.connect(self.remove_image)
-        for button in (self.choose, self.crop_image, self.clear_image):
-            row.addWidget(button)
+        row.addWidget(self.choose)
+        row.addWidget(self.crop_image)
+        row.addStretch(1)
+        row.addWidget(self.clear_image)
         inputs.addLayout(row)
         self.preview = ScreenshotPreview()
         inputs.addWidget(self.preview, 3)
-        inputs.addWidget(QLabel('บทพูดต้นฉบับ'))
+        label = QLabel('หรือวางข้อความ')
+        label.setObjectName('hint')
+        inputs.addWidget(label)
         self.source = QPlainTextEdit()
         self.source.setAccessibleName('บทพูดต้นฉบับ')
-        self.source.setPlaceholderText('วางบทสนทนาหรือข้อความเควสต์ที่นี่')
+        self.source.setPlaceholderText('วางบทสนทนาหรือข้อความเควสต์ภาษาอังกฤษที่นี่')
         inputs.addWidget(self.source, 1)
         self.go = QPushButton('แปลเป็นไทย')
         self.go.setToolTip('แปลด้วยโมเดลในเครื่อง (Ctrl+Enter)')
         self.go.setObjectName('primary')
+        self.go.setCursor(Qt.CursorShape.PointingHandCursor)
         self.go.clicked.connect(self.translate)
         inputs.addWidget(self.go)
 
@@ -260,7 +286,9 @@ class Window(QWidget):
         self.output.setPlaceholderText('คำแปลจะแสดงที่นี่')
         results.addWidget(self.output, 3)
         row = QHBoxLayout()
-        row.addWidget(QLabel('ต้นฉบับที่โมเดลอ่านได้'), 1)
+        label = QLabel('ต้นฉบับที่โมเดลอ่านได้')
+        label.setObjectName('hint')
+        row.addWidget(label, 1)
         self.retranslate = QPushButton('แปลต้นฉบับอีกครั้ง')
         self.retranslate.setEnabled(False)
         self.retranslate.clicked.connect(self.translate_edited_source)
@@ -270,6 +298,19 @@ class Window(QWidget):
         self.transcript.setAccessibleName('ต้นฉบับที่โมเดลอ่านได้')
         self.transcript.setPlaceholderText('หากโมเดลอ่านผิด แก้คำที่นี่แล้วกดแปลอีกครั้ง')
         results.addWidget(self.transcript, 2)
+        row = QHBoxLayout()
+        self.context_label = QLabel()
+        self.context_label.setObjectName('hint')
+        self.context_label.setToolTip('บรรทัดที่แปลล่าสุดจะส่งไปเป็นบริบทให้โมเดลรู้ว่าใครพูดถึงใคร '
+                                      'เก็บไว้ในหน่วยความจำเท่านั้น ปิดแอปหรือเปลี่ยนเกมแล้วหายไป')
+        row.addWidget(self.context_label)
+        self.new_scene = QPushButton('เริ่มฉากใหม่')
+        self.new_scene.setObjectName('ghost')
+        self.new_scene.setToolTip('ล้างบรรทัดก่อนหน้าที่จำไว้ ใช้เมื่อเปลี่ยนฉากหรือบทสนทนาใหม่')
+        self.new_scene.clicked.connect(self.start_new_scene)
+        row.addWidget(self.new_scene)
+        row.addStretch(1)
+        results.addLayout(row)
         self.status = QLabel('เปิดไฟล์ภาพหรือวางบทพูด แล้วกดแปลเป็นไทย')
         self.status.setObjectName('feedback')
         self.status.setWordWrap(True)
@@ -277,40 +318,70 @@ class Window(QWidget):
         layout.addWidget(self.status)
         self.transcript.textChanged.connect(self.update_retranslate)
         self.library_page = LibraryPanel(self.journal, self.model.currentText, self)
-        self.add_scroll_tab(self.library_page, 'คลังข้อมูลเกม')
+        self.add_page(self.library_page, 'คลังข้อมูลเกม')
         self.library_page.set_game(self.profile['id'], self.profile['name'], self.profile)
         self.live_page.set_game(self.profile['id'], self.profile['name'], self.profile)
         self.library_page.busy.connect(self.update_game_actions)
         self.game.currentIndexChanged.connect(self.select_game)
+        self.model.currentIndexChanged.connect(lambda: self.live_page.refresh())
         self.load_region()
         startup_game = self.game.findData(preferences.get('game', 'aion2'))
         if startup_game > 0:
             self.game.setCurrentIndex(startup_game)
         QShortcut(QKeySequence('Ctrl+O'), self.translator, activated=self.choose.click)
         QShortcut(QKeySequence('Ctrl+Return'), self.translator, activated=self.go.click)
+        self.show_page(0)
         self.update_image_actions()
         self.update_context_label()
         if journal_error is not None:
             self.glossary.setEnabled(False)
             self.status.setText(f'เปิดไฟล์ข้อมูลในเครื่องไม่ได้ ยังแปลได้ตามปกติ · {journal_error}')
 
-    def workspace_card(self, title):
-        panel = QFrame()
-        panel.setObjectName('surface')
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(15, 11, 15, 13)
-        layout.setSpacing(9)
-        heading = QLabel(title)
-        heading.setObjectName('heading')
-        layout.addWidget(heading)
-        return panel, layout
+    @staticmethod
+    def side_label(text):
+        label = QLabel(text)
+        label.setObjectName('sideLabel')
+        return label
 
-    def add_scroll_tab(self, page, title):
+    def add_page(self, page, title):
         scroll = QScrollArea()
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
         scroll.setWidget(page)
-        self.tabs.addTab(scroll, title)
+        index = self.pages.addWidget(scroll)
+        button = QPushButton(title)
+        button.setObjectName('nav')
+        button.setCheckable(True)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.clicked.connect(lambda: self.show_page(index))
+        self.nav.addButton(button, index)
+        self.nav_buttons.append(button)
+        self.nav_area.addWidget(button)
+
+    def show_page(self, index):
+        self.pages.setCurrentIndex(index)
+        self.nav_buttons[index].setChecked(True)
+
+    def show_live_state(self, text, state):
+        self.live_status.setText(text)
+        set_state(self.live_status, state)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_columns()
+
+    def fit_columns(self):
+        """Put each page's two columns side by side on a wide window and one above the other on a narrow one."""
+        if not hasattr(self, 'library_page'):
+            return
+        wide = self.width() - self.sidebar.width() >= WIDE_CONTENT
+        direction = QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
+        for columns in (self.live_page.columns, self.library_page.columns):
+            if columns.direction() != direction:
+                columns.setDirection(direction)
+        orientation = Qt.Orientation.Horizontal if wide else Qt.Orientation.Vertical
+        if self.split.orientation() != orientation:
+            self.split.setOrientation(orientation)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -388,7 +459,7 @@ class Window(QWidget):
         self.model_check = BackgroundTask(lambda: LocalClient().models(), self)
         self.update_game_actions()
         self.model_check.ready.connect(self.show_installed_models)
-        self.model_check.failed.connect(self.show_model_status)
+        self.model_check.failed.connect(self.model_check_failed)
         self.model_check.finished.connect(self.finish_model_check)
         self.model_check.start()
 
@@ -397,10 +468,18 @@ class Window(QWidget):
         previous = self.model.currentText()
         set_model_choices(self.model, tags, previous)
         selected = self.model.currentText()
+        self.model_state.setText('พร้อมใช้' if selected else 'ไม่พบโมเดล Gemma')
+        set_state(self.model_state, 'ok' if selected else 'warn')
+        self.live_page.refresh()
         if not selected:
             self.show_model_status('ยังไม่มีโมเดล Gemma ที่รองรับ ติดตั้งแล้วกดตรวจอีกครั้งในหน้าตั้งค่า')
         elif self.model_check is not None or selected != previous:
             self.show_model_status(f'{selected} พร้อมแล้ว เปิดไฟล์ภาพหรือวางบทพูดเพื่อเริ่มแปล')
+
+    def model_check_failed(self, message):
+        self.model_state.setText('เชื่อมต่อ Ollama ไม่ได้')
+        set_state(self.model_state, 'warn')
+        self.show_model_status(message)
 
     def show_model_status(self, message):
         if self.journal is None:

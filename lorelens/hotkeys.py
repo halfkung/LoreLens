@@ -16,8 +16,9 @@ MOD_SHIFT = 0x0004
 MOD_WIN = 0x0008
 MOD_NOREPEAT = 0x4000
 WM_HOTKEY = 0x0312
-DEFAULT_HOTKEYS = {'translate': 'Ctrl+Alt+T', 'auto': 'Ctrl+Alt+A', 'toggle': 'Ctrl+Alt+H'}
-HOTKEY_NAMES = {'translate': 'แปลซับตอนนี้', 'auto': 'เปิด/ปิดแปลอัตโนมัติ', 'toggle': 'ซ่อน/แสดงซับไทย'}
+DEFAULT_HOTKEYS = {'translate': 'Ctrl+Alt+T', 'auto': 'Ctrl+Alt+A', 'toggle': 'Ctrl+Alt+H', 'region': 'Ctrl+Alt+R'}
+HOTKEY_NAMES = {'translate': 'แปลซับตอนนี้', 'auto': 'เปิด/ปิดแปลอัตโนมัติ', 'toggle': 'ซ่อน/แสดงซับไทย',
+                'region': 'เลือกบริเวณซับใหม่'}
 
 
 def native_hotkey(text):

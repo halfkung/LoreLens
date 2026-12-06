@@ -1,15 +1,17 @@
-"""The แปลสด tab: translate the game's subtitles while playing."""
+"""The แปลสด page: translate the game's subtitles while playing."""
 import html
 import sqlite3
 from datetime import date
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QEventLoop, QTimer, Qt, Signal
+from PySide6.QtCore import QEventLoop, QSize, QTimer, Qt, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QKeySequenceEdit, QLabel,
-    QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
+    QKeySequenceEdit, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
+from .appearance import card, keycap, page_header, set_state, step_marker
 from .core import LocalClient
 from .hotkeys import DEFAULT_HOTKEYS, HOTKEY_NAMES, GlobalHotkeys, native_hotkey
 from .live import LiveSession, global_area, grab_area, screen_area, screen_named
@@ -18,6 +20,9 @@ from .screen_picker import pick_screen_region
 
 NOTICE_VERSION = 1
 SIZE_LABELS = {'small': 'เล็ก', 'medium': 'กลาง', 'large': 'ใหญ่'}
+# Most games put cutscene subtitles in a band above the bottom edge, centred. A starting point for games that
+# open straight into a cutscene, before there is a chance to pick the area.
+DEFAULT_REGION = (0.12, 0.78, 0.88, 0.95)
 
 
 def policy_links(profile):
@@ -63,8 +68,9 @@ class LiveConsentDialog(QDialog):
     def __init__(self, parent, name, profile):
         super().__init__(parent)
         self.setWindowTitle(f'ยืนยันก่อนเปิดแปลสด · {name}')
-        self.resize(620, 480)
+        self.resize(640, 500)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 18)
         self.notice = QLabel(notice_html(name, profile))
         self.notice.setWordWrap(True)
         self.notice.setTextFormat(Qt.TextFormat.RichText)
@@ -74,6 +80,7 @@ class LiveConsentDialog(QDialog):
         layout.addWidget(self.accept_risk)
         self.buttons = QDialogButtonBox()
         self.confirm = self.buttons.addButton('เปิดแปลสด', QDialogButtonBox.ButtonRole.AcceptRole)
+        self.confirm.setObjectName('primary')
         self.buttons.addButton('ยกเลิก', QDialogButtonBox.ButtonRole.RejectRole)
         self.confirm.setEnabled(False)
         self.accept_risk.toggled.connect(self.confirm.setEnabled)
@@ -82,12 +89,97 @@ class LiveConsentDialog(QDialog):
         layout.addWidget(self.buttons)
 
 
+class HotkeyDialog(QDialog):
+    def __init__(self, parent, bindings):
+        super().__init__(parent)
+        self.setWindowTitle('ตั้งปุ่มลัด')
+        self.resize(460, 300)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 18)
+        hint = QLabel('คลิกช่องแล้วกดปุ่มที่ต้องการ ต้องมี Ctrl หรือ Alt ร่วมกับตัวอักษร ตัวเลข หรือ F1-F12 '
+                      'เลือกปุ่มที่เกมไม่ได้ใช้')
+        hint.setObjectName('hint')
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        form = QFormLayout()
+        self.edits = {}
+        for name in DEFAULT_HOTKEYS:
+            edit = QKeySequenceEdit(bindings.get(name, DEFAULT_HOTKEYS[name]))
+            edit.setMaximumSequenceLength(1)
+            self.edits[name] = edit
+            form.addRow(HOTKEY_NAMES[name], edit)
+        layout.addLayout(form)
+        self.error = QLabel()
+        self.error.setStyleSheet('color: #e6bd62;')
+        self.error.setWordWrap(True)
+        layout.addWidget(self.error)
+        buttons = QDialogButtonBox()
+        save = buttons.addButton('บันทึก', QDialogButtonBox.ButtonRole.AcceptRole)
+        save.setObjectName('primary')
+        defaults = buttons.addButton('ค่าเริ่มต้น', QDialogButtonBox.ButtonRole.ResetRole)
+        buttons.addButton('ยกเลิก', QDialogButtonBox.ButtonRole.RejectRole)
+        defaults.clicked.connect(self.restore_defaults)
+        buttons.accepted.connect(self.check)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def bindings(self):
+        return {name: edit.keySequence().toString() for name, edit in self.edits.items()}
+
+    def restore_defaults(self):
+        for name, edit in self.edits.items():
+            edit.setKeySequence(DEFAULT_HOTKEYS[name])
+
+    def check(self):
+        bindings = self.bindings()
+        for name, text in bindings.items():
+            try:
+                native_hotkey(text)
+            except ValueError as error:
+                self.error.setText(f'{HOTKEY_NAMES[name]}: {error}')
+                return
+        if len(set(bindings.values())) != len(bindings):
+            self.error.setText('ปุ่มลัดแต่ละอย่างต้องไม่ซ้ำกัน')
+            return
+        self.accept()
+
+
+class CaptionBox(QPlainTextEdit):
+    """The latest Thai line. Asks for little height so the live page fits a 780 px window, then grows."""
+
+    def sizeHint(self):
+        return QSize(320, 112)
+
+
+def step_row(number, title):
+    """A numbered setup step: marker, title, detail text and a place for buttons."""
+    row = QHBoxLayout()
+    row.setSpacing(12)
+    marker = step_marker(number)
+    row.addWidget(marker, 0, Qt.AlignmentFlag.AlignTop)
+    text = QVBoxLayout()
+    text.setSpacing(1)
+    name = QLabel(title)
+    name.setObjectName('stepTitle')
+    text.addWidget(name)
+    detail = QLabel()
+    detail.setObjectName('stepDetail')
+    detail.setWordWrap(True)
+    text.addWidget(detail)
+    row.addLayout(text, 1)
+    actions = QHBoxLayout()
+    actions.setSpacing(6)
+    row.addLayout(actions)
+    return row, marker, detail, actions
+
+
 class LivePanel(QWidget):
-    state = Signal(str)
+    state = Signal(str, str)
     consent_dialog = LiveConsentDialog
 
     def __init__(self, journal, model_source, profile_source, parent=None):
         super().__init__(parent)
+        self.setObjectName('page')
         self.journal = journal
         self.model_source = model_source
         self.profile_source = profile_source
@@ -96,6 +188,13 @@ class LivePanel(QWidget):
         self.profile = {}
         self.region = None
         self.overlay_settings = {'position': None, 'size': 'medium'}
+        self.bindings = dict(DEFAULT_HOTKEYS)
+        if journal is not None:
+            try:
+                saved = journal.hotkeys()
+            except sqlite3.Error:
+                saved = {}
+            self.bindings.update({name: key for name, key in saved.items() if name in DEFAULT_HOTKEYS})
         self.session = LiveSession(self.grab, self.make_job, self.warm_job, self)
         self.overlay = CaptionOverlay()
         self.overlay.moved.connect(self.save_overlay_position)
@@ -103,129 +202,155 @@ class LivePanel(QWidget):
         self.hotkeys.triggered.connect(self.on_hotkey)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 9, 0, 0)
-        layout.setSpacing(11)
-        intro = QLabel('เลือกบริเวณซับบนจอครั้งเดียว แล้วกดเริ่มแปลสด ระหว่างเล่นกดปุ่มลัดเพื่อแปลซับ '
-                       'หรือเปิดแปลอัตโนมัติให้แปลเมื่อซับเปลี่ยน ซับไทยจะลอยเหนือซับเดิมบนเกม')
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
+        layout.setContentsMargins(28, 22, 28, 18)
+        layout.setSpacing(14)
+        layout.addWidget(page_header('แปลสด', 'แปลซับขณะเล่นเกม ซับไทยลอยเหนือซับเดิมโดยไม่ต้องสลับหน้าต่าง'))
 
-        card = QFrame()
-        card.setObjectName('surface')
-        grid = QGridLayout(card)
-        grid.setContentsMargins(15, 11, 15, 13)
-        grid.setHorizontalSpacing(10)
-        heading = QLabel('ความพร้อม')
-        heading.setObjectName('heading')
-        grid.addWidget(heading, 0, 0, 1, 3)
-        grid.addWidget(QLabel('บริเวณซับบนจอ'), 1, 0)
-        self.region_label = QLabel()
-        self.region_label.setWordWrap(True)
-        grid.addWidget(self.region_label, 1, 1)
-        self.pick = QPushButton('เลือกบริเวณซับบนจอ')
-        self.pick.setToolTip('หน้าต่าง LoreLens จะย่อลง แล้วจอจะหยุดภาพให้ลากกรอบรอบซับในเกม')
-        self.pick.clicked.connect(self.pick_region)
-        grid.addWidget(self.pick, 1, 2)
-        grid.addWidget(QLabel('การยืนยันความเสี่ยง'), 2, 0)
-        self.consent_label = QLabel()
-        self.consent_label.setWordWrap(True)
-        grid.addWidget(self.consent_label, 2, 1)
-        self.revoke = QPushButton('ยกเลิกการยืนยัน')
-        self.revoke.clicked.connect(self.revoke_consent)
-        grid.addWidget(self.revoke, 2, 2)
-        tip = QLabel('ตั้งเกมเป็นโหมด Borderless หรือ Windowed ซับไทยจึงจะลอยทับเกมได้ '
-                     'และอย่าวางหน้าต่าง LoreLens ทับบริเวณซับ')
-        tip.setWordWrap(True)
-        grid.addWidget(tip, 3, 0, 1, 3)
-        grid.setColumnStretch(1, 1)
-        layout.addWidget(card)
-
-        row = QHBoxLayout()
+        # Hero: the state and the one main action.
+        self.hero = QFrame()
+        self.hero.setObjectName('hero')
+        hero = QVBoxLayout(self.hero)
+        hero.setContentsMargins(22, 18, 22, 18)
+        hero.setSpacing(12)
+        top = QHBoxLayout()
+        top.setSpacing(16)
+        text = QVBoxLayout()
+        text.setSpacing(4)
+        self.pill = QLabel('ปิดอยู่')
+        self.pill.setObjectName('pill')
+        text.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignLeft)
+        self.big_state = QLabel()
+        self.big_state.setObjectName('bigState')
+        text.addWidget(self.big_state)
+        self.next_hint = QLabel()
+        self.next_hint.setObjectName('hint')
+        self.next_hint.setWordWrap(True)
+        text.addWidget(self.next_hint)
+        top.addLayout(text, 1)
         self.start_button = QPushButton('เริ่มแปลสด')
-        self.start_button.setObjectName('primary')
+        self.start_button.setObjectName('big')
+        self.start_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.start_button.clicked.connect(self.toggle_running)
-        row.addWidget(self.start_button, 2)
-        self.now = QPushButton('แปลตอนนี้')
+        top.addWidget(self.start_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        hero.addLayout(top)
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+        self.now = QPushButton('แปลซับตอนนี้')
+        self.now.setToolTip('จับบริเวณซับแล้วแปลหนึ่งครั้ง')
         self.now.clicked.connect(self.session.translate_now)
-        row.addWidget(self.now)
+        controls.addWidget(self.now)
         self.auto = QPushButton('แปลอัตโนมัติ')
         self.auto.setCheckable(True)
+        self.auto.setToolTip('แปลทุกครั้งที่ซับเปลี่ยน และซ่อนซับไทยเมื่อซับหายไป')
         self.auto.toggled.connect(self.session.set_auto)
-        row.addWidget(self.auto)
+        controls.addWidget(self.auto)
         self.scene = QPushButton('เริ่มฉากใหม่')
-        self.scene.setToolTip('ล้างบรรทัดก่อนหน้าที่ส่งเป็นบริบท')
+        self.scene.setObjectName('ghost')
+        self.scene.setToolTip('ล้างบรรทัดก่อนหน้าที่ส่งเป็นบริบทให้โมเดล')
         self.scene.clicked.connect(self.new_scene)
-        row.addWidget(self.scene)
-        layout.addLayout(row)
+        controls.addWidget(self.scene)
+        controls.addStretch(1)
+        hero.addLayout(controls)
+        layout.addWidget(self.hero)
 
+        self.columns = columns = QHBoxLayout()
+        columns.setSpacing(14)
+        left = QVBoxLayout()
+        left.setSpacing(14)
+        right = QVBoxLayout()
+        right.setSpacing(14)
+
+        setup, steps = card('เตรียมครั้งแรก')
+        row, self.region_marker, self.region_label, actions = step_row(1, 'บริเวณซับบนจอ')
+        self.pick = QPushButton('เลือกบนจอ')
+        self.pick.setToolTip('LoreLens จะย่อลง จอจะหยุดภาพให้ลากกรอบรอบซับในเกม (ระหว่างเล่นกด Ctrl+Alt+R)')
+        self.pick.clicked.connect(lambda: self.pick_region())
+        self.preset = QPushButton('ซับกลางล่างจอ')
+        self.preset.setObjectName('ghost')
+        self.preset.setToolTip('ใช้แถบกลางล่างของจอหลัก เหมาะกับเกมที่เข้าคัตซีนทันทีจนเลือกบริเวณไม่ทัน')
+        self.preset.clicked.connect(self.use_default_region)
+        actions.addWidget(self.pick)
+        actions.addWidget(self.preset)
+        steps.addLayout(row)
+        row, self.consent_marker, self.consent_label, actions = step_row(2, 'ยืนยันความเสี่ยงของเกมนี้')
+        self.revoke = QPushButton('ยกเลิก')
+        self.revoke.setObjectName('danger')
+        self.revoke.setToolTip('ยกเลิกการยืนยัน แอปจะถามอีกครั้งเมื่อกดเริ่มแปลสด')
+        self.revoke.clicked.connect(self.revoke_consent)
+        actions.addWidget(self.revoke)
+        steps.addLayout(row)
+        row, self.mode_marker, mode_detail, _ = step_row(3, 'ตั้งเกมเป็น Borderless หรือ Windowed')
+        mode_detail.setText('ซับไทยลอยทับโหมดเต็มจอจริงไม่ได้ ถ้าเกมเข้าคัตซีนทันที ลองกด Alt+Enter '
+                            'แล้วเปลี่ยนในตั้งค่าเกมภายหลัง')
+        steps.addLayout(row)
+        left.addWidget(setup)
+
+        looks, appearance = card('ซับไทยบนเกม')
         row = QHBoxLayout()
         self.show_overlay = QCheckBox('แสดงซับไทยลอยบนเกม')
         self.show_overlay.setChecked(True)
         self.show_overlay.toggled.connect(self.overlay_visibility_changed)
         row.addWidget(self.show_overlay)
-        row.addWidget(QLabel('ขนาดตัวอักษร'))
+        row.addStretch(1)
+        row.addWidget(QLabel('ขนาด'))
         self.font_size = QComboBox()
         for key in FONT_SIZES:
             self.font_size.addItem(SIZE_LABELS[key], key)
         self.font_size.setCurrentIndex(1)
         self.font_size.currentIndexChanged.connect(self.font_size_changed)
         row.addWidget(self.font_size)
-        self.adjust = QPushButton('จัดตำแหน่งซับไทย')
+        appearance.addLayout(row)
+        row = QHBoxLayout()
+        self.adjust = QPushButton('ลากย้ายตำแหน่ง')
         self.adjust.setCheckable(True)
         self.adjust.toggled.connect(self.adjust_overlay)
         row.addWidget(self.adjust)
-        self.reset_position = QPushButton('ตำแหน่งเริ่มต้น')
+        self.reset_position = QPushButton('กลับตำแหน่งเดิม')
+        self.reset_position.setObjectName('ghost')
         self.reset_position.clicked.connect(self.reset_overlay_position)
         row.addWidget(self.reset_position)
         row.addStretch(1)
-        layout.addLayout(row)
+        appearance.addLayout(row)
+        left.addWidget(looks)
+        left.addStretch(1)
 
-        keys = QFrame()
-        keys.setObjectName('surface')
-        key_grid = QGridLayout(keys)
-        key_grid.setContentsMargins(15, 11, 15, 13)
-        heading = QLabel('ปุ่มลัด (ใช้ได้ขณะเล่นเกม)')
-        heading.setObjectName('heading')
-        key_grid.addWidget(heading, 0, 0, 1, 3)
-        self.key_edits = {}
-        saved = journal.hotkeys() if journal is not None else {}
-        for index, name in enumerate(DEFAULT_HOTKEYS, start=1):
-            key_grid.addWidget(QLabel(HOTKEY_NAMES[name]), index, 0)
-            edit = QKeySequenceEdit(saved.get(name, DEFAULT_HOTKEYS[name]))
-            edit.setMaximumSequenceLength(1)
-            self.key_edits[name] = edit
-            key_grid.addWidget(edit, index, 1)
-        self.save_keys = QPushButton('ใช้ปุ่มลัดนี้')
-        self.save_keys.clicked.connect(self.save_hotkeys)
-        key_grid.addWidget(self.save_keys, 1, 2)
-        self.default_keys = QPushButton('ค่าเริ่มต้น')
-        self.default_keys.clicked.connect(self.restore_hotkeys)
-        key_grid.addWidget(self.default_keys, 2, 2)
-        self.key_status = QLabel('ปุ่มลัดเริ่มทำงานเมื่อกดเริ่มแปลสด และหยุดเมื่อหยุดแปลสด')
-        self.key_status.setWordWrap(True)
-        key_grid.addWidget(self.key_status, 4, 0, 1, 3)
-        key_grid.setColumnStretch(1, 1)
-        layout.addWidget(keys)
-
-        output = QFrame()
-        output.setObjectName('surface')
-        results = QVBoxLayout(output)
-        results.setContentsMargins(15, 11, 15, 13)
-        heading = QLabel('ซับล่าสุด')
-        heading.setObjectName('heading')
-        results.addWidget(heading)
-        self.thai = QPlainTextEdit()
+        latest, results = card('ซับล่าสุด')
+        self.thai = CaptionBox()
         self.thai.setObjectName('thaiOutput')
         self.thai.setReadOnly(True)
         self.thai.setAccessibleName('คำแปลภาษาไทยล่าสุด')
-        self.thai.setPlaceholderText('คำแปลจากเกมจะแสดงที่นี่ด้วย เหมาะกับคนที่มีจอที่สอง')
-        results.addWidget(self.thai, 2)
-        self.source = QPlainTextEdit()
-        self.source.setReadOnly(True)
-        self.source.setAccessibleName('ต้นฉบับที่โมเดลอ่านได้')
-        self.source.setPlaceholderText('ต้นฉบับที่โมเดลอ่านได้')
-        results.addWidget(self.source, 1)
-        layout.addWidget(output, 1)
+        self.thai.setPlaceholderText('คำแปลจากเกมจะขึ้นที่นี่ด้วย วางหน้าต่างนี้ไว้จอที่สองได้')
+        self.thai.setMinimumHeight(84)
+        results.addWidget(self.thai, 1)
+        self.source = QLabel()
+        self.source.setObjectName('captionSource')
+        self.source.setWordWrap(True)
+        self.source.setTextFormat(Qt.TextFormat.PlainText)
+        self.source.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.source.setVisible(False)
+        results.addWidget(self.source)
+        right.addWidget(latest, 1)
+
+        keys, key_layout = card('ปุ่มลัดระหว่างเล่น')
+        self.key_grid = QGridLayout()
+        self.key_grid.setHorizontalSpacing(12)
+        self.key_grid.setVerticalSpacing(6)
+        key_layout.addLayout(self.key_grid)
+        row = QHBoxLayout()
+        self.key_status = QLabel('ปุ่มลัดทำงานเมื่อเริ่มแปลสด')
+        self.key_status.setObjectName('hint')
+        self.key_status.setWordWrap(True)
+        row.addWidget(self.key_status, 1)
+        self.edit_keys = QPushButton('ตั้งปุ่มลัด')
+        self.edit_keys.setObjectName('ghost')
+        self.edit_keys.clicked.connect(self.edit_hotkeys)
+        row.addWidget(self.edit_keys)
+        key_layout.addLayout(row)
+        right.addWidget(keys)
+
+        columns.addLayout(left, 11)
+        columns.addLayout(right, 10)
+        layout.addLayout(columns, 1)
         self.status = QLabel()
         self.status.setObjectName('feedback')
         self.status.setWordWrap(True)
@@ -237,6 +362,7 @@ class LivePanel(QWidget):
         self.session.status.connect(self.status.setText)
         self.session.auto_changed.connect(self.auto_changed)
         self.session.running_changed.connect(self.refresh)
+        self.show_keys()
         self.refresh()
 
     # Game and stored settings
@@ -258,6 +384,8 @@ class LivePanel(QWidget):
         self.session.recent.clear()
         self.thai.clear()
         self.source.clear()
+        self.source.setVisible(False)
+        self.status.setText('สถานะการแปลสดจะแสดงที่นี่')
         self.update_overlay_target()
         self.refresh()
 
@@ -270,59 +398,94 @@ class LivePanel(QWidget):
             return None
         return value if value and value['version'] >= NOTICE_VERSION else None
 
+    def region_text(self):
+        if self.region is None:
+            return None
+        screen = screen_named(self.region[0])
+        if screen is None:
+            return None
+        area = screen_area(screen, self.region[1])
+        ratio = screen.devicePixelRatio()
+        return f'{screen.name()} · {round(area.width() * ratio)}×{round(area.height() * ratio)} พิกเซล'
+
     def refresh(self, *_):
         running = self.session.running
-        if self.region is None:
-            self.region_label.setText('ยังไม่ได้เลือก')
+        region = self.region_text()
+        if region:
+            self.region_label.setText(region)
+        elif self.region is not None:
+            self.region_label.setText('ไม่พบจอที่เลือกไว้ เลือกบริเวณซับใหม่')
         else:
-            screen = screen_named(self.region[0])
-            if screen is None:
-                self.region_label.setText('ไม่พบจอที่เลือกไว้ เลือกบริเวณซับใหม่')
-            else:
-                area = screen_area(screen, self.region[1])
-                ratio = screen.devicePixelRatio()
-                self.region_label.setText(f'{screen.name()} · {round(area.width() * ratio)}×'
-                                          f'{round(area.height() * ratio)} พิกเซล')
+            self.region_label.setText('ลากกรอบรอบซับในเกม หรือใช้ซับกลางล่างจอไปก่อน')
+        set_state(self.region_marker, 'ok' if region else 'off')
         consent = self.consent()
         self.consent_label.setText(f'ยืนยันแล้วเมื่อ {consent["date"]}' if consent else
-                                   'ยังไม่ยืนยัน จะถามเมื่อกดเริ่มแปลสดครั้งแรก')
-        self.revoke.setEnabled(consent is not None and not running)
-        self.pick.setEnabled(not running and self.journal is not None)
-        self.start_button.setText('หยุดแปลสด' if running else 'เริ่มแปลสด')
+                                   'แอปจะแสดงนโยบายของเกมให้อ่านเมื่อกดเริ่มแปลสดครั้งแรก')
+        set_state(self.consent_marker, 'ok' if consent else 'off')
+        self.revoke.setVisible(consent is not None)
+        self.revoke.setEnabled(not running)
+        self.pick.setEnabled(self.journal is not None)
+        self.preset.setEnabled(self.journal is not None)
         self.now.setEnabled(running)
         self.auto.setEnabled(running)
         self.adjust.setEnabled(self.region is not None)
         self.reset_position.setEnabled(self.region is not None and self.overlay_settings['position'] is not None)
-        if not running:
-            self.state.emit('แปลสดปิดอยู่')
-        elif self.session.auto:
-            self.state.emit('แปลสดเปิดอยู่ · แปลอัตโนมัติ')
+        self.start_button.setText('หยุดแปลสด' if running else 'เริ่มแปลสด')
+        set_state(self.start_button, 'live' if running else 'off')
+        set_state(self.hero, 'live' if running else 'off')
+        keys = self.bindings
+        if running and self.session.auto:
+            pill, big, hint = 'แปลอัตโนมัติ', 'กำลังแปลสด', f'แปลเมื่อซับเปลี่ยน · {keys["auto"]} ปิดอัตโนมัติ'
+        elif running:
+            pill, big, hint = 'เปิดอยู่', 'กำลังแปลสด', (f'กด {keys["translate"]} เพื่อแปลซับ หรือ {keys["auto"]} '
+                                                         'ให้แปลอัตโนมัติ')
+        elif not region:
+            pill, big, hint = 'ยังไม่พร้อม', 'เลือกบริเวณซับก่อน', 'ทำขั้นที่ 1 ด้านล่าง แล้วกดเริ่มแปลสด'
+        elif not self.model_source():
+            pill, big, hint = 'ยังไม่พร้อม', 'ยังไม่มีโมเดล', 'เปิด Ollama แล้วตรวจโมเดลในหน้าตั้งค่า'
         else:
-            self.state.emit('แปลสดเปิดอยู่ · กดปุ่มลัดเพื่อแปล')
-        if not running and not self.status.text():
-            self.status.setText('เลือกบริเวณซับบนจอ แล้วกดเริ่มแปลสด')
+            pill, big, hint = 'พร้อม', 'พร้อมแปลสด', 'เปิดเกมให้มีซับขึ้น แล้วกดเริ่มแปลสด'
+        self.pill.setText(pill)
+        set_state(self.pill, 'live' if running else ('ok' if pill == 'พร้อม' else 'warn'))
+        self.big_state.setText(big)
+        self.next_hint.setText(hint)
+        self.state.emit(f'แปลสด · {pill}' if running else 'แปลสดปิดอยู่', 'live' if running else 'off')
 
     # Region and overlay
-    def pick_region(self):
+    def pick_region(self, from_hotkey=False):
+        if self.journal is None or self.game is None:
+            return
         window = self.window()
-        window.showMinimized()
-        self.wait(350)
+        if not from_hotkey:
+            window.showMinimized()
+            self.wait(350)
         try:
             chosen = pick_screen_region()
         finally:
-            window.showNormal()
-            window.activateWindow()
+            if not from_hotkey:
+                window.showNormal()
+                window.activateWindow()
         if chosen is None:
             self.status.setText('ยกเลิกการเลือกบริเวณซับ')
             return
+        self.save_region(*chosen, 'จำบริเวณซับแล้ว')
+
+    def use_default_region(self):
+        screen = QGuiApplication.primaryScreen()
+        self.save_region(screen.name(), DEFAULT_REGION,
+                         f'ใช้แถบซับกลางล่างจอแล้ว ถ้าซับในเกมอยู่ที่อื่น กด {self.bindings["region"]} '
+                         'ระหว่างเล่นเพื่อเลือกใหม่')
+
+    def save_region(self, screen, region, message):
         try:
-            self.journal.set_live_region(self.game, *chosen)
+            self.journal.set_live_region(self.game, screen, region)
         except (ValueError, sqlite3.Error) as error:
             self.status.setText(f'จำบริเวณซับไม่สำเร็จ · {error}')
             return
-        self.region = chosen
+        self.region = (screen, tuple(region))
+        self.session.area_changed()
         self.update_overlay_target()
-        self.status.setText('จำบริเวณซับแล้ว กดเริ่มแปลสดได้เลย')
+        self.status.setText(message)
         self.refresh()
 
     @staticmethod
@@ -366,11 +529,11 @@ class LivePanel(QWidget):
         if enabled and self.region is None:
             self.adjust.setChecked(False)
             return
-        self.adjust.setText('จัดตำแหน่งเสร็จ' if enabled else 'จัดตำแหน่งซับไทย')
+        self.adjust.setText('วางตรงนี้' if enabled else 'ลากย้ายตำแหน่ง')
         self.update_overlay_target()
         self.overlay.set_adjusting(enabled)
         if enabled:
-            self.status.setText('ลากกรอบซับไทยไปวางตรงที่ต้องการ แล้วกดจัดตำแหน่งเสร็จ')
+            self.status.setText('ลากกรอบซับไทยบนจอไปวางตรงที่ต้องการ แล้วกด "วางตรงนี้"')
 
     def overlay_visibility_changed(self, visible):
         if not visible:
@@ -409,7 +572,7 @@ class LivePanel(QWidget):
             self.stop()
             return
         if self.region is None:
-            self.status.setText('เลือกบริเวณซับบนจอก่อน')
+            self.status.setText('เลือกบริเวณซับบนจอก่อน หรือกดซับกลางล่างจอ')
             return
         if screen_named(self.region[0]) is None:
             self.status.setText('ไม่พบจอที่เลือกไว้ เลือกบริเวณซับใหม่')
@@ -457,6 +620,7 @@ class LivePanel(QWidget):
         self.auto.setChecked(False)
         self.auto.blockSignals(False)
         self.overlay.clear_caption()
+        self.key_status.setText('ปุ่มลัดทำงานเมื่อเริ่มแปลสด')
         self.refresh()
 
     def new_scene(self):
@@ -471,7 +635,8 @@ class LivePanel(QWidget):
 
     def show_result(self, result, seconds, reused):
         self.thai.setPlainText(result.translation)
-        self.source.setPlainText(result.source)
+        self.source.setText(result.source)
+        self.source.setVisible(bool(result.source))
         if self.show_overlay.isChecked():
             self.overlay.show_caption(result.translation)
         if not reused:
@@ -483,44 +648,46 @@ class LivePanel(QWidget):
             self.status.setText(' · '.join(messages))
 
     # Hotkeys
+    def show_keys(self):
+        while self.key_grid.count():
+            item = self.key_grid.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        for row, name in enumerate(DEFAULT_HOTKEYS):
+            self.key_grid.addWidget(keycap(self.bindings[name]), row, 0, Qt.AlignmentFlag.AlignLeft)
+            self.key_grid.addWidget(QLabel(HOTKEY_NAMES[name]), row, 1)
+        self.key_grid.setColumnStretch(1, 1)
+
     def hotkey_bindings(self):
-        return {name: edit.keySequence().toString() for name, edit in self.key_edits.items()}
+        return dict(self.bindings)
 
     def register_hotkeys(self):
-        bindings = self.hotkey_bindings()
-        errors = self.hotkeys.register(bindings)
+        errors = self.hotkeys.register(self.hotkey_bindings())
         if errors:
             self.key_status.setText(' · '.join(f'{HOTKEY_NAMES[name]}: {message}' for name, message in errors.items()))
         else:
-            self.key_status.setText('ปุ่มลัดพร้อม · ' + ' · '.join(
-                f'{bindings[name]} {HOTKEY_NAMES[name]}' for name in bindings))
+            self.key_status.setText('ปุ่มลัดพร้อมใช้ขณะเล่นเกม')
 
-    def save_hotkeys(self):
-        bindings = self.hotkey_bindings()
-        for name, text in bindings.items():
-            try:
-                native_hotkey(text)
-            except ValueError as error:
-                self.key_status.setText(f'{HOTKEY_NAMES[name]}: {error}')
-                return
-        if len(set(bindings.values())) != len(bindings):
-            self.key_status.setText('ปุ่มลัดแต่ละอย่างต้องไม่ซ้ำกัน')
-            return
+    def edit_hotkeys(self):
+        dialog = HotkeyDialog(self, self.bindings)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        bindings = dialog.bindings()
+        dialog.deleteLater()
+        if accepted:
+            self.save_hotkeys(bindings)
+
+    def save_hotkeys(self, bindings):
         if self.journal is not None:
             try:
                 self.journal.set_hotkeys(bindings)
             except sqlite3.Error as error:
                 self.key_status.setText(f'บันทึกปุ่มลัดไม่สำเร็จ · {error}')
                 return
+        self.bindings = dict(bindings)
+        self.show_keys()
         if self.session.running:
             self.register_hotkeys()
-        else:
-            self.key_status.setText('บันทึกปุ่มลัดแล้ว จะเริ่มทำงานเมื่อกดเริ่มแปลสด')
-
-    def restore_hotkeys(self):
-        for name, edit in self.key_edits.items():
-            edit.setKeySequence(DEFAULT_HOTKEYS[name])
-        self.save_hotkeys()
+        self.refresh()
 
     def on_hotkey(self, name):
         if name == 'translate':
@@ -530,6 +697,9 @@ class LivePanel(QWidget):
         elif name == 'toggle':
             hidden = self.overlay.toggle_hidden()
             self.status.setText('ซ่อนซับไทยแล้ว' if hidden else 'แสดงซับไทยแล้ว')
+        elif name == 'region':
+            # Leave the native event handler before opening the picker's own event loop.
+            QTimer.singleShot(0, lambda: self.pick_region(from_hotkey=True))
 
     def busy(self):
         return self.session.active()

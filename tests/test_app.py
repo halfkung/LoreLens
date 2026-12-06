@@ -263,8 +263,24 @@ class TestWindow(unittest.TestCase):
             self.assertEqual(translate.call_args.kwargs['text'], 'Wait, Daeva.')
             self.assertIsNone(translate.call_args.kwargs['image'])
         self.assertFalse(hasattr(window, 'session'))
-        self.assertEqual([window.tabs.tabText(index) for index in range(window.tabs.count())],
-                         ['แปลสด', 'แปลบทพูด', 'คลังข้อมูลเกม'])
+        self.assertEqual([button.text() for button in window.nav_buttons],
+                         ['แปลสด', 'แปลภาพและข้อความ', 'คลังข้อมูลเกม'])
+
+    def test_sidebar_switches_pages_and_columns_stack_on_a_narrow_window(self):
+        from PySide6.QtWidgets import QBoxLayout
+        window = self.window
+        window.nav_buttons[2].click()
+        self.assertIs(window.pages.currentWidget().widget(), window.library_page)
+        self.assertTrue(window.nav_buttons[2].isChecked())
+        window.resize(1160, 780)
+        window.fit_columns()
+        self.assertEqual(window.live_page.columns.direction(), QBoxLayout.Direction.LeftToRight)
+        self.assertEqual(window.split.orientation(), Qt.Orientation.Horizontal)
+        window.resize(740, 600)
+        window.fit_columns()
+        self.assertEqual(window.live_page.columns.direction(), QBoxLayout.Direction.TopToBottom)
+        self.assertEqual(window.library_page.columns.direction(), QBoxLayout.Direction.TopToBottom)
+        self.assertEqual(window.split.orientation(), Qt.Orientation.Vertical)
 
     def test_subtitle_region_is_remembered_for_next_image_of_same_game_only(self):
         window = self.window

@@ -211,6 +211,14 @@ class LiveSession(QObject):
     def new_scene(self):
         self.recent.clear()
 
+    def area_changed(self):
+        # A new subtitle area: compare and reuse nothing from the old one.
+        self.reference = None
+        self.candidate = None
+        self.pending = None
+        self.last_result = None
+        self.last_fingerprint = None
+
     def keep_warm(self):
         if not self.running or self.warm is None or self.warmer is not None:
             return
