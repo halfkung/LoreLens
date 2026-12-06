@@ -2,6 +2,7 @@
 Personal Windows desktop project for AION 2. See [milestone status](docs/STATUS.md) for verification and open issues.
 
 ## What works
+- **แปลสด** (live, main feature): pick the subtitle area on screen once per game, press **เริ่มแปลสด**, then translate while playing with a hotkey (`Ctrl+Alt+T`) or turn on automatic mode (`Ctrl+Alt+A`) to translate whenever the subtitle changes. The Thai caption floats above the original subtitle in a separate click-through window; `Ctrl+Alt+H` hides it. The first start for each game shows the game's policy links and account risk and needs your confirmation. See **แปลสดระหว่างเล่น** below.
 - Import a user-saved PNG/JPEG/WebP screenshot or paste text. Translation uses local Ollama with the Gemma vision model.
 - **เลือกบริเวณซับ** once per game. LoreLens remembers the area as a fraction of the image and crops later screenshots of that game automatically, so menus and HUD text stay out of the request. **ใช้ภาพเต็ม** clears it.
 - **คลังข้อมูลเกม** lists recommended sources for the game plus URLs you add. Tick sources, confirm you may read them, and press **อ่านและสรุปที่เลือก**: the local model writes short world-lore notes with the source and date. Approve the notes you trust; approved relevant notes are retrieved locally for translation. **เสนอคำศัพท์จากโน้ต** suggests in-world names found word-for-word in the notes, and you choose which to add to the glossary.
@@ -11,7 +12,23 @@ Personal Windows desktop project for AION 2. See [milestone status](docs/STATUS.
 - Editable source transcription and Thai translation. Correct a misread source and translate it again.
 - **ลองซับบนภาพ** plays saved frames in order with the Thai caption above the original subtitle and reports how many captions arrived in time.
 - **Settings** lets you set the startup game and model and check the local Ollama connection.
-- Localhost-only HTTP client, no cloud API, no game process interaction. Screenshots and translations are not stored.
+- Localhost-only HTTP client, no cloud API, no game process interaction. Screenshots, live captures and translations are not stored.
+
+## แปลสดระหว่างเล่น
+
+1. ตั้งเกมเป็นโหมด **Borderless** หรือ **Windowed** ซับไทยจะลอยทับเกมโหมด Fullscreen แบบเต็มจอจริงไม่ได้ และภาพที่จับอาจเป็นสีดำ
+2. เปิดเกมให้มีซับขึ้น แล้วกด **เลือกบริเวณซับบนจอ** ในแท็บ **แปลสด** หน้าต่าง LoreLens จะย่อลง จอจะหยุดภาพไว้ ให้ลากกรอบรอบซับ ให้กว้างพอสำหรับบรรทัดที่ยาวที่สุด แอปจำบริเวณนี้แยกตามเกม
+3. กด **เริ่มแปลสด** ครั้งแรกของแต่ละเกมจะขึ้นหน้าต่างยืนยัน อ่านนโยบายของเกมแล้วติ๊กยอมรับความเสี่ยง ยกเลิกการยืนยันได้ในแท็บเดียวกัน
+4. ระหว่างเล่น:
+   - `Ctrl+Alt+T` แปลซับตอนนี้
+   - `Ctrl+Alt+A` เปิด/ปิดแปลอัตโนมัติ (แปลเมื่อซับเปลี่ยน รอให้ซับที่พิมพ์ทีละตัวขึ้นครบก่อน และซ่อนซับไทยเมื่อซับหายไป)
+   - `Ctrl+Alt+H` ซ่อน/แสดงซับไทย
+   เปลี่ยนปุ่มลัดได้ในแท็บ ปุ่มลัดทำงานเฉพาะตอนเปิดแปลสด
+5. ปรับขนาดตัวอักษรหรือกด **จัดตำแหน่งซับไทย** เพื่อลากซับไทยไปวางที่อื่น อย่าวางหน้าต่าง LoreLens ทับบริเวณซับ
+
+LoreLens อ่านเฉพาะพิกเซลในบริเวณที่เลือกด้วยการจับภาพหน้าจอแบบเดียวกับการแชร์จอ ไม่แตะ process หน่วยความจำ ไฟล์ หรือเครือข่ายของเกม ไม่กดปุ่มแทนผู้เล่น ภาพที่จับอยู่ในหน่วยความจำเท่านั้น ซับไทยถูกตั้งให้ไม่ติดในการจับภาพหน้าจอ เพื่อไม่ให้แอปอ่านซับของตัวเองกลับไปแปล จึงไม่ปรากฏในคลิปหรือสตรีมด้วย ระหว่างแปลสด แอปขอให้ Ollama เก็บโมเดลไว้ในหน่วยความจำของการ์ดจอ เพื่อไม่ให้ซับแรกหลังเงียบนานช้า
+
+แปลอัตโนมัติจับการเปลี่ยนจากตัวอักษรสีสว่างที่มีขอบหรือเงา ซึ่งเป็นแบบที่เกมส่วนใหญ่ใช้ ถ้าซับเป็นตัวอักษรสีเข้มที่ไม่มีกล่องรอง หรือตัวขาวไม่มีขอบบนพื้นสว่าง ให้ใช้ปุ่มลัดแทน ถ้าพื้นหลังหลังซับขยับมาก แอปอาจถามโมเดลบ่อยขึ้น แต่จะไม่แสดงบรรทัดเดิมซ้ำ
 
 ## ติดตั้งแบบไม่ต้องมี Python (แนะนำ)
 
@@ -86,4 +103,4 @@ Open this folder in VS Code or Codex. Read [AGENTS.md](AGENTS.md), [the roadmap]
 See [verification results](docs/STATUS.md) and the [local benchmark workflow](docs/QA.md). Review the model's source transcription and warnings. The game profile contains only a small set of introductory facts.
 
 ## Game policy
-Check https://www.plaync.com/policy/operation/aion2global/en and https://help.plaync.com/faq/aion2global/view?faqNo=7164. Unauthorized programs can lead to sanctions. There is no verified blanket permission for overlays/capture. Keep live modes disabled until the relevant regional operator confirms permitted use. Do not bypass protection. Personal use does not remove terms or copyright obligations. Store only needed source notes and user-provided materials; do not distribute game assets.
+Check https://www.plaync.com/policy/operation/aion2global/en and https://help.plaync.com/faq/aion2global/view?faqNo=7164. NC's policy prohibits third-party programs that interfere with the game or give an unfair advantage, and unauthorized programs can lead to sanctions. As of 2026-12-07 no NC statement was found that allows or forbids screen translators specifically. At the user's decision, live mode is available after a per-game in-app confirmation that shows these links and the account risk; LoreLens cannot verify permission for you. Ask the operator's support if unsure. Do not bypass protection. Personal use does not remove terms or copyright obligations. Store only needed source notes and user-provided materials; do not distribute game assets.

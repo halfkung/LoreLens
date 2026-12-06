@@ -1,0 +1,376 @@
+"""Live caption mode: read the user-selected screen area, notice new subtitles and translate them locally.
+
+Only the pixels of the chosen area are read, through the standard desktop capture Qt provides (the same path
+screen sharing uses). Nothing touches the game process, its memory, files, network traffic or input. Captured
+frames stay in memory and are never written to disk.
+"""
+import time
+
+from PIL import Image, ImageChops, ImageFilter
+from PySide6.QtCore import QObject, QRect, QTimer, Signal
+from PySide6.QtGui import QGuiApplication, QImage
+
+from .core import RecentLines, caption_fingerprint, render_screenshot, same_caption
+from .task import BackgroundTask
+
+# Subtitle text is drawn bright with a dark outline, shadow or backing so players can read it over any scene.
+# The mask keeps bright pixels that sit next to a strong contrast, which ignores most of a moving background.
+# Measured on synthetic 30 px subtitles over freshly randomized dark, mid-tone and bright backgrounds:
+# the same line differed by at most 0.007 of its mask, one changed letter by at least 0.014.
+TEXT_LEVEL = 180
+EDGE_LEVEL = 100
+CHANGE_RATIO = 0.010
+MIN_PIXELS = 12
+
+
+def screen_named(name):
+    for screen in QGuiApplication.screens():
+        if screen.name() == name:
+            return screen
+    return None
+
+
+def screen_area(screen, region):
+    """The region (fractions of the screen) as a rectangle in the screen's own logical coordinates."""
+    geometry = screen.geometry()
+    left, top, right, bottom = region
+    x, y = round(left * geometry.width()), round(top * geometry.height())
+    return QRect(x, y, max(1, round(right * geometry.width()) - x), max(1, round(bottom * geometry.height()) - y))
+
+
+def global_area(screen, region):
+    return screen_area(screen, region).translated(screen.geometry().topLeft())
+
+
+def qimage_to_pil(image):
+    image = image.convertToFormat(QImage.Format.Format_RGB888)
+    data = bytes(image.constBits())
+    return Image.frombuffer('RGB', (image.width(), image.height()), data, 'raw', 'RGB',
+                            image.bytesPerLine(), 1).copy()
+
+
+def grab_area(screen, region):
+    """Capture the area in device pixels. Coordinates are relative to the screen, verified at 100% and 125%."""
+    area = screen_area(screen, region)
+    pixmap = screen.grabWindow(0, area.x(), area.y(), area.width(), area.height())
+    if pixmap.isNull():
+        raise OSError('จับภาพหน้าจอไม่ได้')
+    return qimage_to_pil(pixmap.toImage())
+
+
+def caption_mask(image):
+    if image is None:
+        return None
+    gray = image.convert('L')
+    spread = ImageChops.subtract(gray.filter(ImageFilter.MaxFilter(5)), gray.filter(ImageFilter.MinFilter(5)))
+    return ImageChops.multiply(gray.point(lambda value: 255 if value >= TEXT_LEVEL else 0),
+                               spread.point(lambda value: 255 if value >= EDGE_LEVEL else 0))
+
+
+def mask_pixels(mask):
+    return 0 if mask is None else mask.histogram()[255]
+
+
+def caption_changed(first, second):
+    """True when the text-like pixels differ enough to be a different subtitle (or one appeared or vanished)."""
+    if first is None or second is None:
+        return (first is None) != (second is None)
+    if first.size != second.size:
+        return True
+    largest = max(mask_pixels(first), mask_pixels(second))
+    if largest < MIN_PIXELS:
+        return False
+    difference = ImageChops.difference(first, second).histogram()[255]
+    return difference >= MIN_PIXELS and difference / largest > CHANGE_RATIO
+
+
+def caption_growing(earlier, later):
+    """True while text is still being typed out.
+
+    Left-aligned text keeps its earlier letters and adds more. Centred text shifts as it grows, so a clear rise
+    in the amount of text counts too.
+    """
+    if earlier is None or later is None or earlier.size != later.size:
+        return False
+    gained = ImageChops.subtract(later, earlier).histogram()[255]
+    lost = ImageChops.subtract(earlier, later).histogram()[255]
+    before, after = mask_pixels(earlier), mask_pixels(later)
+    if gained >= MIN_PIXELS and lost <= max(MIN_PIXELS, before * 0.02):
+        return True
+    return after - before >= max(MIN_PIXELS, before * 0.05)
+
+
+def looks_black(image):
+    return image.convert('L').getextrema()[1] <= 10
+
+
+def normalized(text):
+    return ' '.join(text.split()).casefold()
+
+
+class LiveSession(QObject):
+    """Translate the subtitle area on request or whenever it changes, one model request at a time.
+
+    `grab()` returns the current area as a PIL image on the GUI thread. `make_job(image_bytes, recent)` and
+    `warm()` are called on the GUI thread and return callables that run in a worker thread: the first produces a
+    TranslationResult, the second loads the model.
+    """
+    shown = Signal(object, float, bool)
+    cleared = Signal()
+    status = Signal(str)
+    busy = Signal(bool)
+    auto_changed = Signal(bool)
+    running_changed = Signal(bool)
+
+    tick_ms = 400
+    max_wait_ms = 1200
+    typing_wait_ms = 4000
+    min_gap_ms = 800
+    max_gap_ms = 4000
+    warm_ms = 90_000
+    error_limit = 3
+    dark_ticks_hint = 10
+
+    def __init__(self, grab, make_job, warm=None, parent=None):
+        super().__init__(parent)
+        self.grab = grab
+        self.make_job = make_job
+        self.warm = warm
+        self.recent = RecentLines()
+        self.running = False
+        self.auto = False
+        self.generation = 0
+        self.worker = None
+        self.warmer = None
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.warm_timer = QTimer(self)
+        self.warm_timer.timeout.connect(self.keep_warm)
+        self.reset()
+
+    def reset(self):
+        self.pending = None
+        self.reference = None
+        self.candidate = None
+        self.change_since = 0.0
+        self.last_request = float('-inf')
+        self.gap_ms = self.min_gap_ms
+        self.last_result = None
+        self.last_fingerprint = None
+        self.shown_source = None
+        self.errors = 0
+        self.dark_ticks = 0
+
+    def active(self):
+        return self.worker is not None or self.warmer is not None
+
+    def start(self):
+        if self.running:
+            return
+        self.running = True
+        self.generation += 1
+        self.reset()
+        self.running_changed.emit(True)
+        self.status.emit('แปลสดพร้อมใช้ · กดปุ่มลัดเพื่อแปลซับ หรือเปิดแปลอัตโนมัติ')
+        if self.warm is not None:
+            self.keep_warm()
+            self.warm_timer.start(self.warm_ms)
+
+    def stop(self):
+        if not self.running:
+            return
+        self.running = False
+        self.generation += 1
+        self.timer.stop()
+        self.warm_timer.stop()
+        self.pending = None
+        if self.auto:
+            self.auto = False
+            self.auto_changed.emit(False)
+        self.cleared.emit()
+        self.running_changed.emit(False)
+        self.status.emit('หยุดแปลสดแล้ว')
+
+    def set_auto(self, enabled):
+        enabled = bool(enabled) and self.running
+        if enabled == self.auto:
+            self.auto_changed.emit(self.auto)
+            return
+        self.auto = enabled
+        self.candidate = None
+        if enabled:
+            self.errors = 0
+            self.timer.start(self.tick_ms)
+            self.status.emit('แปลอัตโนมัติเมื่อซับเปลี่ยน')
+        else:
+            self.timer.stop()
+            self.pending = None
+            self.status.emit('ปิดแปลอัตโนมัติ · ยังกดปุ่มลัดเพื่อแปลได้')
+        self.auto_changed.emit(enabled)
+
+    def new_scene(self):
+        self.recent.clear()
+
+    def keep_warm(self):
+        if not self.running or self.warm is None or self.warmer is not None:
+            return
+        try:
+            job = self.warm()
+        except (ValueError, OSError, RuntimeError) as error:
+            self.status.emit(f'เตรียมโมเดลไม่สำเร็จ · {error}')
+            return
+        self.warmer = BackgroundTask(job, self)
+        generation = self.generation
+        self.warmer.failed.connect(lambda message: self.warm_failed(message, generation))
+        self.warmer.finished.connect(self.warm_finished)
+        self.warmer.start()
+
+    def warm_failed(self, message, generation):
+        if generation == self.generation:
+            self.status.emit(f'เตรียมโมเดลไม่สำเร็จ · {message}')
+
+    def warm_finished(self):
+        self.warmer.deleteLater()
+        self.warmer = None
+
+    def capture(self):
+        try:
+            return self.grab()
+        except (OSError, ValueError) as error:
+            self.status.emit(f'จับภาพบริเวณซับไม่ได้ · {error}')
+            return None
+
+    def translate_now(self):
+        """Hotkey: translate the area once. The same subtitle again reuses the result without the model."""
+        if not self.running:
+            return
+        image = self.capture()
+        if image is None:
+            return
+        if looks_black(image):
+            self.status.emit('บริเวณซับเป็นสีดำทั้งหมด ถ้าเกมอยู่ในโหมด Fullscreen ให้เปลี่ยนเป็น Borderless')
+            return
+        data = render_screenshot(image)
+        fingerprint = caption_fingerprint(data)
+        self.reference = caption_mask(image)
+        self.candidate = None
+        if self.last_result is not None and same_caption(fingerprint, self.last_fingerprint):
+            self.shown.emit(self.last_result, 0.0, True)
+            self.status.emit('ซับเดิม ใช้คำแปลเดิมโดยไม่ต้องรอโมเดล')
+            return
+        if self.worker is not None:
+            self.pending = image
+            return
+        self.submit(data, fingerprint)
+
+    def tick(self):
+        if not (self.running and self.auto):
+            return
+        image = self.capture()
+        if image is None:
+            self.errors += 1
+            if self.errors >= self.error_limit:
+                self.set_auto(False)
+            return
+        if looks_black(image):
+            self.dark_ticks += 1
+            if self.dark_ticks == self.dark_ticks_hint:
+                self.status.emit('บริเวณซับเป็นสีดำนานผิดปกติ ถ้าเกมอยู่ในโหมด Fullscreen ให้เปลี่ยนเป็น Borderless')
+        else:
+            self.dark_ticks = 0
+        mask = caption_mask(image)
+        if not caption_changed(self.reference, mask):
+            self.candidate = None
+            return
+        now = time.monotonic()
+        if self.candidate is None:
+            # Wait for the next look so text that is still typing out or fading is read once it settles.
+            self.candidate = mask
+            self.change_since = now
+            return
+        settled = not caption_changed(self.candidate, mask)
+        growing = not settled and caption_growing(self.candidate, mask)
+        self.candidate = mask
+        waited = (now - self.change_since) * 1000
+        # A moving background never settles, so give up waiting after a short time, but let text that is
+        # still typing out finish first.
+        if not settled and (waited < self.max_wait_ms or growing and waited < self.typing_wait_ms):
+            return
+        if mask_pixels(mask) < MIN_PIXELS:
+            # The subtitle disappeared: hide the Thai caption without asking the model.
+            self.reference = mask
+            self.candidate = None
+            self.last_result = None
+            self.last_fingerprint = None
+            self.shown_source = None
+            self.cleared.emit()
+            return
+        if self.worker is not None:
+            self.pending = image
+            return
+        if (now - self.last_request) * 1000 < self.gap_ms:
+            return
+        self.reference = mask
+        self.candidate = None
+        data = render_screenshot(image)
+        self.submit(data, caption_fingerprint(data))
+
+    def submit(self, data, fingerprint):
+        try:
+            job = self.make_job(data, self.recent.snapshot())
+        except (ValueError, OSError, RuntimeError) as error:
+            self.status.emit(f'เริ่มแปลไม่ได้ · {error}')
+            return
+        generation = self.generation
+        started = time.monotonic()
+        self.last_request = started
+        self.worker = BackgroundTask(job, self)
+        self.worker.ready.connect(lambda result: self.finish(result, started, fingerprint, generation))
+        self.worker.failed.connect(lambda message: self.fail(message, generation))
+        self.worker.finished.connect(self.worker_finished)
+        self.busy.emit(True)
+        self.worker.start()
+
+    def finish(self, result, started, fingerprint, generation):
+        if generation != self.generation:
+            return
+        self.errors = 0
+        seconds = time.monotonic() - started
+        if result.status == 'no_text':
+            self.last_result = None
+            self.last_fingerprint = None
+            self.shown_source = None
+            self.cleared.emit()
+            self.status.emit(f'ไม่พบซับในบริเวณที่เลือก · {seconds:.1f} วินาที')
+            return
+        self.last_result = result
+        self.last_fingerprint = fingerprint
+        source = normalized(result.source)
+        if source and source == self.shown_source:
+            # The background moved but the line is the same: keep the caption and look less often.
+            self.gap_ms = min(max(self.gap_ms, 400) * 2, self.max_gap_ms)
+            return
+        self.gap_ms = self.min_gap_ms
+        self.shown_source = source
+        self.recent.add(result)
+        self.shown.emit(result, seconds, False)
+
+    def fail(self, message, generation):
+        if generation != self.generation:
+            return
+        self.errors += 1
+        self.status.emit(f'แปลไม่สำเร็จ · {message}')
+        if self.auto and self.errors >= self.error_limit:
+            self.set_auto(False)
+            self.status.emit(f'หยุดแปลอัตโนมัติหลังผิดพลาด {self.errors} ครั้งติดกัน · {message}')
+
+    def worker_finished(self):
+        self.worker.deleteLater()
+        self.worker = None
+        self.busy.emit(False)
+        if self.running and self.pending is not None:
+            image, self.pending = self.pending, None
+            self.reference = caption_mask(image)
+            self.candidate = None
+            data = render_screenshot(image)
+            self.submit(data, caption_fingerprint(data))

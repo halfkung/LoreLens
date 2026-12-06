@@ -345,6 +345,17 @@ class LocalClient:
     def translate(self, **kwargs):
         return self.translate_result(**kwargs).translation
 
+    def load(self, model, keep_alive='10m'):
+        """Load the model now and keep it ready, so live captions do not wait for a cold start."""
+        if model not in MODELS:
+            raise ValueError('เลือกโมเดลในเครื่องที่รองรับ')
+        try:
+            self._request('/api/generate', {'model': model, 'keep_alive': keep_alive}, timeout=180)
+        except RuntimeError as error:
+            if 'HTTP 404' in str(error):
+                raise RuntimeError(f'Ollama ไม่พบโมเดล {model} (could not find) ตรวจด้วยคำสั่ง ollama list') from error
+            raise
+
     def draft_notes(self, model, game, material):
         result = self._chat(self._draft_request(
             model,

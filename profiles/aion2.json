@@ -23,5 +23,14 @@
     {"url":"https://en.wikipedia.org/wiki/Aion_2","scope":"ภาพรวม AION 2", "reviewed":"2026-12-06"},
     {"url":"https://en.wikipedia.org/wiki/Aion_(video_game)","scope":"โลก Atreia และเผ่าจาก AION ภาคแรก", "reviewed":"2026-12-06"}
   ],
-  "spoiler_policy":"introductory facts only; expand with reviewed user-approved facts"
+  "spoiler_policy":"introductory facts only; expand with reviewed user-approved facts",
+  "live_policy": {
+    "checked": "2026-12-07",
+    "note": "นโยบายของ NC ห้ามสร้าง แจกจ่าย หรือใช้โปรแกรมภายนอกที่รบกวนเกมหรือให้ความได้เปรียบ และลงโทษบัญชีที่ฝ่าฝืนเป็นประจำ ณ วันที่ตรวจ ยังไม่พบประกาศของ NC ที่อนุญาตหรือห้ามโปรแกรมแปลหน้าจอโดยตรง มีเครื่องมือเชิงพาณิชย์ที่แปลหน้าจอ AION 2 อยู่ แต่นั่นไม่ใช่คำยืนยันจาก NC",
+    "links": [
+      {"title": "นโยบายการให้บริการ AION 2 Global", "url": "https://www.plaync.com/policy/operation/aion2global/en"},
+      {"title": "หน้าช่วยเหลือ AION 2 Global (faqNo 7164)", "url": "https://help.plaync.com/faq/aion2global/view?faqNo=7164"},
+      {"title": "คู่มือแก้ปัญหาเกมขัดข้องของ NC", "url": "https://help.plaync.com/faq/aion2global?faqNo=7248"}
+    ]
+  }
 }

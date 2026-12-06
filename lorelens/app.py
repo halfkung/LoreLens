@@ -19,6 +19,7 @@ from .core import (
 from .crop import CropDialog
 from .game_picker import GamePicker
 from .library_panel import LibraryPanel
+from .live_panel import LivePanel
 from .rehearsal import RehearsalDialog
 from .settings_panel import SettingsDialog, set_model_choices
 from .storage import crop_from_region, journal_path, region_from_crop
@@ -159,9 +160,9 @@ class Window(QWidget):
         brand = QLabel('LoreLens')
         brand.setObjectName('brand')
         title_area.addWidget(brand)
-        live_status = QLabel('ซับบนหน้าจอเกมยังไม่เปิดใช้')
-        live_status.setObjectName('liveStatus')
-        title_area.addWidget(live_status)
+        self.live_status = QLabel('แปลสดปิดอยู่')
+        self.live_status.setObjectName('liveStatus')
+        title_area.addWidget(self.live_status)
         game_row.addLayout(title_area)
         game_row.addStretch(1)
         self.game = QComboBox()
@@ -181,14 +182,22 @@ class Window(QWidget):
         self.rehearsal.setObjectName('rehearsal')
         self.rehearsal.setToolTip('ดูซับไทยบนชุดภาพตัวอย่างหรือภาพเกมที่บันทึกไว้')
         self.rehearsal.clicked.connect(self.open_rehearsal)
+        self.model = QComboBox()
+        self.model.setToolTip('โมเดล Gemma ในเครื่องที่ใช้แปลทุกแท็บ')
+        set_model_choices(self.model, None, preferences.get('model', MODELS[0]))
         game_row.addWidget(QLabel('เกม'))
         game_row.addWidget(self.game)
         game_row.addWidget(self.add_game)
+        game_row.addWidget(QLabel('โมเดล'))
+        game_row.addWidget(self.model)
         game_row.addWidget(self.rehearsal)
         game_row.addWidget(self.settings)
         layout.addLayout(game_row)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs)
+        self.live_page = LivePanel(self.journal, self.model.currentText, self.current_glossary_profile, self)
+        self.live_page.state.connect(self.live_status.setText)
+        self.add_scroll_tab(self.live_page, 'แปลสด')
         self.translator = QWidget()
         self.add_scroll_tab(self.translator, 'แปลบทพูด')
         layout = QVBoxLayout(self.translator)
@@ -204,10 +213,6 @@ class Window(QWidget):
         self.new_scene.clicked.connect(self.start_new_scene)
         row.addWidget(self.new_scene)
         row.addStretch(1)
-        self.model = QComboBox()
-        set_model_choices(self.model, None, preferences.get('model', MODELS[0]))
-        row.addWidget(QLabel('โมเดลในเครื่อง'))
-        row.addWidget(self.model)
         self.glossary = QPushButton('คำศัพท์เกม')
         self.glossary.setToolTip('กำหนดคำแปลหรือเก็บชื่อเฉพาะตามต้นฉบับ')
         self.glossary.clicked.connect(self.edit_glossary)
@@ -274,6 +279,7 @@ class Window(QWidget):
         self.library_page = LibraryPanel(self.journal, self.model.currentText, self)
         self.add_scroll_tab(self.library_page, 'คลังข้อมูลเกม')
         self.library_page.set_game(self.profile['id'], self.profile['name'], self.profile)
+        self.live_page.set_game(self.profile['id'], self.profile['name'], self.profile)
         self.library_page.busy.connect(self.update_game_actions)
         self.game.currentIndexChanged.connect(self.select_game)
         self.load_region()
@@ -459,6 +465,7 @@ class Window(QWidget):
         self.remove_image()
         self.load_region()
         self.library_page.set_game(identifier, self.profile['name'], self.profile)
+        self.live_page.set_game(identifier, self.profile['name'], self.profile)
         self.status.setText(f'พร้อมแปล {self.profile["name"]}')
 
     def load_region(self):
@@ -685,10 +692,13 @@ class Window(QWidget):
 
     def closeEvent(self, event):
         if (self.worker is not None or self.library_page.worker is not None or self.model_check is not None
-                or self.rehearsal_dialog is not None and self.rehearsal_dialog.worker is not None):
+                or self.rehearsal_dialog is not None and self.rehearsal_dialog.worker is not None
+                or self.live_page.busy()):
+            self.live_page.stop()
             QMessageBox.information(self, 'กำลังแปลอยู่', 'รอให้งานที่กำลังทำเสร็จก่อนปิดแอป')
             event.ignore()
         else:
+            self.live_page.shutdown()
             event.accept()
 
 

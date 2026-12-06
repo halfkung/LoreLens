@@ -9,6 +9,7 @@
 | M2 | Profiles and reviewed reference library implemented and tested | Real public sources can be imported on user request |
 | M3 | Removed 2026-12-06 at the user's direction; only a three-line in-memory scene context remains | — |
 | M4 | Standalone UI, settings, diagnostics and Windows ZIP verified | Expand real-game quality coverage with normal use |
+| Live | Hotkey and automatic live translation with floating Thai caption, verified on a simulated game | User test in AION 2, FPS measurement |
 
 ## Project setup history
 
@@ -209,3 +210,32 @@
 
 - Folder watch (translate each new screenshot saved to a chosen folder) is not implemented and awaits the user's decision.
 - The 30-segment real-frame rehearsal planned in the roadmap is still open.
+
+## 2026-12-07 live translation while playing
+
+### Decision
+
+- The user asked for translation while playing, without saving screenshots first, as the main feature. A web check on 2026-12-07 found no NC statement that allows or forbids screen translators for AION 2; NC's policy prohibits third-party programs that interfere with the game or give an unfair advantage, and commercial tools that overlay translations on AION 2 exist. The user chose an in-app, per-game confirmation instead of waiting for operator permission, and both a hotkey and an automatic mode. AGENTS.md was updated to this rule; the no-injection, no-hook, no-memory/network, no-input-simulation rules are unchanged.
+
+### What was built
+
+- Tab **แปลสด** (first tab): on-screen subtitle area picker, start/stop, translate now, automatic mode, new scene, caption size and position, editable hotkeys, latest source and Thai, and consent status with revoke. The model selector moved to the top row so it applies to every tab.
+- Capture uses `QScreen.grabWindow` for the chosen area only. On this machine (2560×1440 at 100% plus 1920×1200 at 125%), coordinates are relative to each screen in logical pixels and the grab returns device pixels (200×120 logical → 250×150 at 125%).
+- The caption window is frameless, always on top, click-through and non-focusable. `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` worked: a capture of the area under the caption showed the game, not the caption.
+- Hotkeys use `RegisterHotKey` with `MOD_NOREPEAT`. A second registration of the same combination is reported as taken. Posting `WM_HOTKEY` to the app thread fired the right action; unknown ids are ignored. A physical key press during a game has not been tested by me.
+- Change detection masks bright pixels next to strong contrast. On synthetic 30 px subtitles over freshly randomized dark, mid-tone and bright backgrounds, the same line differed by at most 0.007 of its mask and one changed letter by at least 0.014, so the threshold is 0.010. White text with no outline on a bright background and dark text without a backing box are not detected; the hotkey still works for them. Fully random high-detail backgrounds change as much as text does; automatic mode then translates after at most 1.2 s and suppresses repeated lines, backing off up to 4 s.
+- Text that types out is detected as growing (left-aligned: earlier letters kept; centred: text pixels rising by 5% or more) and waited for up to 4 s.
+
+### Measured end to end
+
+- Native Windows run on 2026-12-07 with real local `gemma4:e2b`, the real LoreLens window in isolated application data on the second screen, and a borderless simulated game on the main screen with a moving gradient and drifting shapes behind white outlined centred subtitles, changing every 5 s, including two blank gaps and one line typing out at 25 letters per second. Automatic mode was switched on through the hotkey message path.
+- Final run: 5 subtitle lines, 5 model calls, 5 captions, no captions for blank frames. Caption appeared 1.05–1.23 s after a normal line changed (model 0.50–0.64 s). The typing line was translated once, complete, 3.30 s after it began (typing took about 2.2 s). Transcriptions were exact. An earlier run sent the typing line mid-way ("...to the comma"); the growth check fixed that.
+- The caption sat above the subtitle area without covering it and was not present in LoreLens's own capture.
+
+### Not verified
+
+- Play in AION 2 itself, its anti-cheat behaviour, real cutscene backgrounds and fonts, exclusive fullscreen, FPS impact, and physical hotkey presses while the game has focus. These need the user's own test.
+
+### Verification
+
+- `python -m unittest discover -s tests -v` passed 107 tests and `python -m compileall -q lorelens tests` passed. Added `tests/test_live.py` covers change and typing detection, hotkey reuse, automatic mode waiting for settled text, latest-frame-only while busy, late results after stop, repeated errors stopping automatic mode, no-text and black-area handling, model warm-up, per-game consent and revoke, region/overlay/hotkey storage and corrupt values, caption placement on a 125% screen with negative coordinates, hotkey parsing and conflicts, and that notice links are limited to web addresses and escaped.

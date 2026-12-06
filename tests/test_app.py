@@ -264,7 +264,7 @@ class TestWindow(unittest.TestCase):
             self.assertIsNone(translate.call_args.kwargs['image'])
         self.assertFalse(hasattr(window, 'session'))
         self.assertEqual([window.tabs.tabText(index) for index in range(window.tabs.count())],
-                         ['แปลบทพูด', 'คลังข้อมูลเกม'])
+                         ['แปลสด', 'แปลบทพูด', 'คลังข้อมูลเกม'])
 
     def test_subtitle_region_is_remembered_for_next_image_of_same_game_only(self):
         window = self.window

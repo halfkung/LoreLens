@@ -98,6 +98,78 @@ class Journal:
                                (f'region:{game}', ','.join(f'{value:.5f}' for value in region)))
 
 
+    def _json_preference(self, name):
+        with self._connect() as connection:
+            row = connection.execute('SELECT value FROM preferences WHERE name=?', (name,)).fetchone()
+        try:
+            return json.loads(row[0]) if row else None
+        except ValueError:
+            return None
+
+    def _set_json_preference(self, name, value):
+        with self._connect() as connection:
+            if value is None:
+                connection.execute('DELETE FROM preferences WHERE name=?', (name,))
+            else:
+                connection.execute('''INSERT INTO preferences(name, value) VALUES (?, ?)
+                    ON CONFLICT(name) DO UPDATE SET value=excluded.value''', (name, json.dumps(value)))
+
+    def live_region(self, game):
+        """The on-screen subtitle area for live mode: (screen name, fractions of that screen) or None."""
+        value = self._json_preference(f'live_region:{game}')
+        try:
+            screen, region = value['screen'], tuple(float(part) for part in value['region'])
+        except (TypeError, KeyError, ValueError):
+            return None
+        return (screen, region) if isinstance(screen, str) and valid_region(region) else None
+
+    def set_live_region(self, game, screen, region):
+        if region is not None and not (isinstance(screen, str) and valid_region(tuple(region))):
+            raise ValueError('บริเวณซับไม่ถูกต้อง')
+        self._set_json_preference(f'live_region:{game}', None if region is None else
+                                  {'screen': screen, 'region': [round(part, 5) for part in region]})
+
+    def live_consent(self, game):
+        """The date and notice version the user accepted before enabling live mode for this game."""
+        value = self._json_preference(f'live_consent:{game}')
+        if (isinstance(value, dict) and isinstance(value.get('date'), str)
+                and isinstance(value.get('version'), int)):
+            return value
+        return None
+
+    def set_live_consent(self, game, version, date):
+        self._set_json_preference(f'live_consent:{game}', {'version': int(version), 'date': str(date)})
+
+    def clear_live_consent(self, game):
+        self._set_json_preference(f'live_consent:{game}', None)
+
+    def overlay_settings(self, game):
+        value = self._json_preference(f'overlay:{game}')
+        settings = {'position': None, 'size': 'medium'}
+        if isinstance(value, dict):
+            position = value.get('position')
+            if (isinstance(position, list) and len(position) == 2
+                    and all(isinstance(part, (int, float)) and 0 <= part <= 1 for part in position)):
+                settings['position'] = tuple(position)
+            if value.get('size') in ('small', 'medium', 'large'):
+                settings['size'] = value['size']
+        return settings
+
+    def set_overlay_settings(self, game, settings):
+        position = settings.get('position')
+        self._set_json_preference(f'overlay:{game}', {
+            'position': None if position is None else [round(float(part), 5) for part in position],
+            'size': settings.get('size', 'medium')})
+
+    def hotkeys(self):
+        value = self._json_preference('hotkeys')
+        return {name: key for name, key in value.items() if isinstance(name, str) and isinstance(key, str)} \
+            if isinstance(value, dict) else {}
+
+    def set_hotkeys(self, keys):
+        self._set_json_preference('hotkeys', dict(keys))
+
+
 def valid_region(region):
     return (len(region) == 4 and 0 <= region[0] < region[2] <= 1 and 0 <= region[1] < region[3] <= 1)
 

@@ -23,6 +23,11 @@ Run `python -m unittest discover -s tests -v`. Tests cover payload text/image, e
 | T19 | Open the same subtitle frame twice, then a frame with one changed word | Second open reuses the result without a model call; the changed frame is translated again |
 | T20 | Research two ticked sources, one unreachable | Notes from the readable page arrive as drafts with URL and date; the failure is reported; nothing is approved automatically |
 | T21 | Install, reinstall and uninstall the exe package | Start menu and Settings > Apps entries appear and are removed; `%LOCALAPPDATA%\LoreLens` is kept |
+| T22 | Start live mode for a game without confirmation | Notice with policy links appears; cancelling leaves live mode off; consent is per game and can be revoked |
+| T23 | Hotkey translate in a borderless game | Thai caption appears above the subtitle without taking focus; same subtitle again reuses the result |
+| T24 | Automatic mode over a moving cutscene | Each new line translated once, typed-out lines read when complete, caption hidden when the subtitle disappears |
+| T25 | Exclusive fullscreen game | Black capture reported with a Borderless hint; no invented text |
+| T26 | Measure FPS with live mode on and off in the same scene | Record both; target <=10% reduction |
 
 ## Benchmark recording
 Use docs/benchmark.csv. Record GPU, VRAM, RAM, model tag, source, warm/cold, seconds, correctness (0/1), fluency (1–5), glossary (0/1), spoiler count, critical error, notes. Report P50/P95, sample size and errors. For future permitted live mode measure FPS in matched scene/graphics settings, compare with translator off/on. Targets in PRD are not measured results.
