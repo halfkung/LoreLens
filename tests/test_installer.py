@@ -47,5 +47,42 @@ class TestInstallerScripts(unittest.TestCase):
         self.assertIn('install.json', script)
 
 
+    def test_installer_refuses_to_wipe_a_folder_that_is_not_a_lorelens_install(self):
+        install = (PACKAGING / 'Install-LoreLens.ps1').read_text(encoding='utf-8')
+        guard = install.index("exit 4")
+        self.assertLess(guard, install.index('Remove-Item -LiteralPath $InstallRoot'))
+        self.assertIn("Join-Path $InstallRoot 'LoreLens.exe'", install[:guard])
+
+    def test_setup_exe_runs_the_bundled_install_script_quietly_and_reports_failures(self):
+        from unittest.mock import MagicMock, patch
+        spec = importlib.util.spec_from_file_location('setup_main', PACKAGING / 'setup_main.py')
+        setup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(setup)
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / 'payload'
+            payload.mkdir()
+            (payload / 'VERSION.txt').write_text('9.9.9', encoding='utf-8')
+            run = MagicMock(return_value=MagicMock(returncode=0, stderr=b''))
+            with patch.object(setup, 'payload_dir', return_value=payload), patch.object(setup.subprocess, 'run', run),                     patch.object(setup, 'message') as message, patch.object(setup.os, 'startfile', create=True) as start:
+                self.assertEqual(setup.main(['--quiet', '--install-root', str(Path(directory) / 'app'),
+                                             '--registry-name', 'Test']), 0)
+                command = run.call_args.args[0]
+                self.assertEqual(command[:4], ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass'])
+                self.assertEqual(command[5], str(payload / 'Install-LoreLens.ps1'))
+                self.assertIn('-Quiet', command)
+                self.assertEqual(command[command.index('-InstallRoot') + 1], str(Path(directory) / 'app'))
+                self.assertEqual(command[command.index('-RegistryName') + 1], 'Test')
+                message.assert_not_called()
+                start.assert_not_called()
+                message.return_value = 2  # IDCANCEL
+                self.assertEqual(setup.main([]), 1)
+                self.assertEqual(run.call_count, 1, 'cancel installs nothing')
+                message.side_effect = [setup.IDOK, 0]
+                run.return_value = MagicMock(returncode=3, stderr=b'')
+                self.assertEqual(setup.main([]), 3)
+                self.assertIn('ปิดแอปก่อน', message.call_args.args[0])
+                start.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

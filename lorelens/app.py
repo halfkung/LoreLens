@@ -20,6 +20,7 @@ from .crop import CropDialog
 from .game_picker import GamePicker
 from .library_panel import LibraryPanel
 from .live_panel import LivePanel
+from .ollama_service import OllamaService
 from .rehearsal import RehearsalDialog
 from .settings_panel import SettingsDialog, set_model_choices
 from .storage import crop_from_region, journal_path, region_from_crop
@@ -146,6 +147,9 @@ class Window(QWidget):
         self.model_check = None
         self.rehearsal_dialog = None
         self.installed_models = None
+        self.ollama = OllamaService()
+        self.preload_after_check = False
+        self.model_warm = None
         journal_error = None
         preferences = {}
         try:
@@ -443,20 +447,39 @@ class Window(QWidget):
                 current.update(self.journal.preferences())
             except sqlite3.Error as error:
                 QMessageBox.warning(self, 'อ่านการตั้งค่าไม่ได้', str(error))
-        dialog = SettingsDialog(self.journal, self.profiles, current, self, self.installed_models)
+        dialog = SettingsDialog(self.journal, self.profiles, current, self, self.installed_models, self.ollama)
         dialog.models_found.connect(self.show_installed_models)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.status.setText('บันทึกการตั้งค่าแล้ว จะใช้ตอนเปิดแอปครั้งถัดไป')
         dialog.deleteLater()
 
-    def check_local_models(self):
+    def auto_start_enabled(self):
+        if self.journal is None:
+            return True
+        try:
+            return self.journal.preferences().get('ollama_start', '1') != '0'
+        except sqlite3.Error:
+            return True
+
+    def check_local_models(self, startup=False):
+        """Find the installed models. At startup, also start the local Ollama and preload the model if enabled."""
         if self.model_check is not None:
             return
         self.go.setEnabled(False)
         self.model.setEnabled(False)
         self.settings.setEnabled(False)
-        self.status.setText('กำลังตรวจโมเดลในเครื่อง…')
-        self.model_check = BackgroundTask(lambda: LocalClient().models(), self)
+        self.preload_after_check = startup and self.auto_start_enabled()
+        if self.preload_after_check:
+            ollama = self.ollama
+            operation = lambda: (ollama.ensure(), ollama.client.models())[1]  # noqa: E731
+            self.model_state.setText('กำลังเปิด Ollama…')
+            self.status.setText('กำลังเปิด Ollama ในเครื่องและเตรียมโมเดล…')
+        else:
+            operation = lambda: LocalClient().models()  # noqa: E731
+            self.model_state.setText('กำลังตรวจ Ollama…')
+            self.status.setText('กำลังตรวจโมเดลในเครื่อง…')
+        set_state(self.model_state, 'off')
+        self.model_check = BackgroundTask(operation, self)
         self.update_game_actions()
         self.model_check.ready.connect(self.show_installed_models)
         self.model_check.failed.connect(self.model_check_failed)
@@ -473,10 +496,41 @@ class Window(QWidget):
         self.live_page.refresh()
         if not selected:
             self.show_model_status('ยังไม่มีโมเดล Gemma ที่รองรับ ติดตั้งแล้วกดตรวจอีกครั้งในหน้าตั้งค่า')
+        elif self.preload_after_check:
+            self.preload_model(selected)
         elif self.model_check is not None or selected != previous:
             self.show_model_status(f'{selected} พร้อมแล้ว เปิดไฟล์ภาพหรือวางบทพูดเพื่อเริ่มแปล')
+        self.preload_after_check = False
+
+    def preload_model(self, model):
+        """Load the model into memory now, so the first caption does not wait for a cold start."""
+        if self.model_warm is not None:
+            return
+        self.model_state.setText('กำลังโหลดโมเดล…')
+        set_state(self.model_state, 'off')
+        self.show_model_status(f'กำลังโหลด {model} ให้พร้อม ใช้งานหน้าอื่นได้ระหว่างรอ')
+        self.model_warm = BackgroundTask(lambda: LocalClient().load(model, keep_alive='10m'), self)
+        self.model_warm.ready.connect(lambda _: self.model_loaded(model))
+        self.model_warm.failed.connect(self.model_load_failed)
+        self.model_warm.finished.connect(self.finish_preload)
+        self.model_warm.start()
+
+    def model_loaded(self, model):
+        self.model_state.setText('พร้อมใช้')
+        set_state(self.model_state, 'ok')
+        self.show_model_status(f'{model} โหลดพร้อมแล้ว เริ่มแปลสดหรือเปิดภาพได้เลย')
+
+    def model_load_failed(self, message):
+        self.model_state.setText('โหลดโมเดลไม่สำเร็จ')
+        set_state(self.model_state, 'warn')
+        self.show_model_status(message)
+
+    def finish_preload(self):
+        self.model_warm.deleteLater()
+        self.model_warm = None
 
     def model_check_failed(self, message):
+        self.preload_after_check = False
         self.model_state.setText('เชื่อมต่อ Ollama ไม่ได้')
         set_state(self.model_state, 'warn')
         self.show_model_status(message)
@@ -778,6 +832,11 @@ class Window(QWidget):
             event.ignore()
         else:
             self.live_page.shutdown()
+            # Stop only an Ollama that LoreLens started; that also ends a model load still in progress.
+            self.ollama.stop()
+            if self.model_warm is not None:
+                self.hide()
+                self.model_warm.wait()
             event.accept()
 
 
@@ -786,7 +845,7 @@ def main():
     apply_theme(app)
     window = Window()
     window.show()
-    window.check_local_models()
+    window.check_local_models(startup=True)
     sys.exit(app.exec())
 
 

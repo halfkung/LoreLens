@@ -4,7 +4,8 @@ Run from the project root with the build tools installed:
     .\\.venv\\Scripts\\python.exe -m pip install -r requirements-build.txt
     .\\.venv\\Scripts\\python.exe packaging\\build_exe.py
 
-Output: dist\\LoreLens-Windows-x64\\ and dist\\LoreLens-Windows-x64.zip. No model or Ollama is bundled.
+Output: dist\\LoreLens-Windows-x64\\, dist\\LoreLens-Windows-x64.zip and dist\\LoreLens-Setup-<version>.exe.
+No model or Ollama is bundled.
 """
 import argparse
 import shutil
@@ -24,9 +25,10 @@ GUIDE = '''LoreLens {version} สำหรับ Windows x64
 1. แตก ZIP นี้ไปไว้ในโฟลเดอร์ใดก็ได้
 2. ดับเบิลคลิก Install-LoreLens.cmd
 3. เปิด LoreLens จาก Start menu
+หรือใช้ LoreLens-Setup-{version}.exe ไฟล์เดียวแทน ZIP นี้
 
 ต้องมีก่อนแปล
-- Ollama สำหรับ Windows ที่เปิดอยู่ https://ollama.com/download/windows
+- Ollama สำหรับ Windows https://ollama.com/download/windows (LoreLens เปิด Ollama ให้เองถ้ายังไม่ได้เปิด)
 - โมเดล Gemma ในเครื่อง เช่น ollama pull gemma4:e2b
 
 ไม่ต้องติดตั้ง Python ตัวติดตั้งไม่ดาวน์โหลดอะไรและไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ
@@ -70,11 +72,26 @@ def build(output):
     return archive
 
 
+def build_setup(output):
+    """One-file LoreLens-Setup-<version>.exe that carries the built folder and runs its install script."""
+    work = ROOT / 'build' / 'setup'
+    name = f'LoreLens-Setup-{__version__}'
+    subprocess.run([
+        sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--onefile', '--windowed', '--name', name,
+        '--distpath', str(output.parent), '--workpath', str(work / 'work'), '--specpath', str(work),
+        '--add-data', f'{output};payload', '--exclude-module', 'tkinter',
+        str(PACKAGING / 'setup_main.py'),
+    ], check=True, cwd=ROOT)
+    return output.parent / f'{name}.exe'
+
+
 def main():
     parser = argparse.ArgumentParser(description='Build the LoreLens Windows executable and installer.')
     parser.add_argument('--output', type=Path, default=ROOT / 'dist' / 'LoreLens-Windows-x64')
     args = parser.parse_args()
-    print(build(args.output.resolve()))
+    output = args.output.resolve()
+    print(build(output))
+    print(build_setup(output))
 
 
 if __name__ == '__main__':

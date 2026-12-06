@@ -4,7 +4,7 @@ from datetime import date
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QPlainTextEdit,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QPlainTextEdit,
     QPushButton, QVBoxLayout,
 )
 
@@ -25,12 +25,13 @@ def set_model_choices(combo, available, preferred):
 class SettingsDialog(QDialog):
     models_found = Signal(list)
 
-    def __init__(self, journal, profiles, current, parent, installed_models=None):
+    def __init__(self, journal, profiles, current, parent, installed_models=None, ollama=None):
         super().__init__(parent)
         self.setWindowTitle('ตั้งค่าและตรวจระบบ LoreLens')
         self.resize(610, 400)
         self.journal = journal
         self.worker = None
+        self.ollama = ollama
         layout = QVBoxLayout(self)
         choices = QFormLayout()
         self.game = QComboBox()
@@ -42,6 +43,11 @@ class SettingsDialog(QDialog):
         choices.addRow('เกมเมื่อเปิดแอป', self.game)
         choices.addRow('โมเดลเมื่อเปิดแอป', self.model)
         layout.addLayout(choices)
+        self.auto_start = QCheckBox('เปิด Ollama และโหลดโมเดลให้พร้อมเมื่อเปิด LoreLens')
+        self.auto_start.setToolTip('ถ้า Ollama ยังไม่ได้เปิด LoreLens จะเปิด Ollama ที่ติดตั้งในเครื่องให้ '
+                                   'และปิดให้เมื่อปิด LoreLens ไม่ดาวน์โหลดหรือติดตั้งอะไรเพิ่ม')
+        self.auto_start.setChecked(current.get('ollama_start', '1') != '0')
+        layout.addWidget(self.auto_start)
         self.check = QPushButton('ตรวจ Ollama ในเครื่อง')
         self.check.clicked.connect(self.diagnose)
         self.backup_button = QPushButton('สำรองข้อมูลทั้งหมด')
@@ -70,7 +76,13 @@ class SettingsDialog(QDialog):
         return f'Python {sys.version.split()[0]}\nSQLite {sqlite3.sqlite_version}\nไฟล์ข้อมูล {storage}\nOllama {BASE}'
 
     def diagnose(self):
-        self.start_task(lambda: LocalClient().models(), self.show_models, 'กำลังตรวจโมเดลที่ติดตั้ง…')
+        ollama = self.ollama if self.auto_start.isChecked() else None
+
+        def check():
+            if ollama is not None:
+                ollama.ensure()
+            return LocalClient().models()
+        self.start_task(check, self.show_models, 'กำลังตรวจโมเดลที่ติดตั้ง…')
 
     def save_backup(self):
         suggested = f'LoreLens-backup-{date.today().isoformat()}.sqlite3'
@@ -117,7 +129,8 @@ class SettingsDialog(QDialog):
         if self.journal is None or self.worker is not None or not self.model.currentText():
             return
         try:
-            self.journal.save_preferences({'game': self.game.currentData(), 'model': self.model.currentText()})
+            self.journal.save_preferences({'game': self.game.currentData(), 'model': self.model.currentText(),
+                                           'ollama_start': '1' if self.auto_start.isChecked() else '0'})
         except sqlite3.Error as error:
             self.show_error(str(error))
             return

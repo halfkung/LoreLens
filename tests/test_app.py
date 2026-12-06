@@ -54,6 +54,50 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(self.window.model.count(), 1)
         self.assertTrue(self.window.go.isEnabled())
 
+    def wait_until(self, condition):
+        deadline = time.monotonic() + 5
+        while not condition() and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertTrue(condition())
+
+    def test_startup_starts_ollama_and_preloads_the_model_unless_turned_off(self):
+        window = self.window
+        with patch.object(window.ollama, 'ensure', return_value='started') as ensure,                 patch.object(LocalClient, 'models', return_value=['gemma4:e2b']),                 patch.object(LocalClient, 'load') as load:
+            window.check_local_models(startup=True)
+            self.wait_until(lambda: window.model_check is None and window.model_warm is None)
+        ensure.assert_called_once()
+        load.assert_called_once_with('gemma4:e2b', keep_alive='10m')
+        self.assertEqual(window.model_state.text(), 'พร้อมใช้')
+        self.assertIn('โหลดพร้อมแล้ว', window.status.text())
+
+        with patch.object(window.ollama, 'ensure', return_value='running'),                 patch.object(LocalClient, 'models', return_value=['gemma4:e2b']),                 patch.object(LocalClient, 'load', side_effect=RuntimeError('Ollama ไม่พบโมเดล gemma4:e2b')):
+            window.check_local_models(startup=True)
+            self.wait_until(lambda: window.model_check is None and window.model_warm is None)
+        self.assertEqual(window.model_state.text(), 'โหลดโมเดลไม่สำเร็จ')
+
+        with patch.object(window.ollama, 'ensure', side_effect=RuntimeError('ยังไม่พบ Ollama ในเครื่อง')),                 patch.object(LocalClient, 'load') as load:
+            window.check_local_models(startup=True)
+            self.wait_until(lambda: window.model_check is None)
+        load.assert_not_called()
+        self.assertEqual(window.model_state.text(), 'เชื่อมต่อ Ollama ไม่ได้')
+        self.assertIn('ยังไม่พบ Ollama', window.status.text())
+
+        window.journal.save_preferences({'ollama_start': '0'})
+        with patch.object(window.ollama, 'ensure') as ensure,                 patch.object(LocalClient, 'models', return_value=['gemma4:e2b']),                 patch.object(LocalClient, 'load') as load:
+            window.check_local_models(startup=True)
+            self.wait_until(lambda: window.model_check is None)
+        ensure.assert_not_called()
+        load.assert_not_called()
+
+    def test_settings_saves_the_ollama_start_choice(self):
+        dialog = SettingsDialog(self.window.journal, self.window.profiles,
+                                {'game': 'aion2', 'model': 'gemma4:e2b', 'ollama_start': '0'}, self.window)
+        self.assertFalse(dialog.auto_start.isChecked())
+        dialog.auto_start.setChecked(True)
+        dialog.accept()
+        self.assertEqual(self.window.journal.preferences()['ollama_start'], '1')
+        dialog.deleteLater()
+
     def test_settings_keeps_only_installed_models_after_check(self):
         dialog = SettingsDialog(self.window.journal, self.window.profiles,
                                 {'game': 'aion2', 'model': 'gemma4:e2b'}, self.window)

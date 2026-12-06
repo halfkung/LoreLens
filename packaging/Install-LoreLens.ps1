@@ -24,6 +24,13 @@ if ($running) {
 $version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION.txt') -ErrorAction SilentlyContinue | Select-Object -First 1)
 if (-not $version) { $version = '0.0.0' }
 
+# Never wipe a folder that holds something other than an earlier LoreLens install.
+if ((Test-Path -LiteralPath $InstallRoot) -and (Get-ChildItem -LiteralPath $InstallRoot -Force | Select-Object -First 1) -and
+        -not (Test-Path -LiteralPath (Join-Path $InstallRoot 'LoreLens.exe'))) {
+    Write-Host "โฟลเดอร์ $InstallRoot มีไฟล์อื่นอยู่ เลือกโฟลเดอร์ว่างหรือโฟลเดอร์ที่ติดตั้ง LoreLens ไว้"
+    exit 4
+}
+
 # Upgrade: replace only the program folder. User data lives elsewhere.
 if (Test-Path -LiteralPath $InstallRoot) {
     Remove-Item -LiteralPath $InstallRoot -Recurse -Force
@@ -58,7 +65,7 @@ New-ItemProperty -Path $key -Name 'NoModify' -Value 1 -PropertyType DWord -Force
 New-ItemProperty -Path $key -Name 'NoRepair' -Value 1 -PropertyType DWord -Force | Out-Null
 
 Write-Host "ติดตั้ง LoreLens $version แล้วที่ $InstallRoot"
-Write-Host 'เปิดได้จาก Start menu โดยค้นหาคำว่า LoreLens ต้องเปิด Ollama และมีโมเดล Gemma ในเครื่องก่อนแปล'
+Write-Host 'เปิดได้จาก Start menu โดยค้นหาคำว่า LoreLens ต้องติดตั้ง Ollama และมีโมเดล Gemma ในเครื่อง LoreLens จะเปิด Ollama ให้เอง'
 if (-not $Quiet) {
     Start-Process -FilePath (Join-Path $InstallRoot 'LoreLens.exe') -WorkingDirectory $InstallRoot
 }

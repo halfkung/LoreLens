@@ -42,9 +42,15 @@ LoreLens อ่านเฉพาะพิกเซลในบริเวณ�
 
 ## ติดตั้งแบบไม่ต้องมี Python (แนะนำ)
 
-1. ติดตั้งและเปิด [Ollama สำหรับ Windows](https://ollama.com/download/windows) แล้วโหลดโมเดลเอง เช่น `ollama pull gemma4:e2b`
-2. แตก `LoreLens-Windows-x64.zip` แล้วดับเบิลคลิก **Install-LoreLens.cmd** ติดตั้งเฉพาะบัญชีนี้ ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ และไม่ดาวน์โหลดอะไร
+1. ติดตั้ง [Ollama สำหรับ Windows](https://ollama.com/download/windows) แล้วโหลดโมเดลเอง เช่น `ollama pull gemma4:e2b`
+2. ดับเบิลคลิก **LoreLens-Setup-<เวอร์ชัน>.exe** แล้วกด OK ติดตั้งเฉพาะบัญชีนี้ ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ และไม่ดาวน์โหลดอะไร ถ้า Windows SmartScreen เตือน ให้กด **More info** แล้ว **Run anyway** เพราะไฟล์ยังไม่ได้เซ็นชื่อ หรือแตก `LoreLens-Windows-x64.zip` แล้วดับเบิลคลิก **Install-LoreLens.cmd** แทนก็ได้
 3. เปิด **LoreLens** จาก Start menu ครั้งต่อไปก็เปิดจาก Start menu ได้เลย
+
+### พร้อมใช้ทันทีที่เปิด
+
+ถ้า Ollama ยังไม่ได้เปิด LoreLens จะเปิด Ollama ที่ติดตั้งไว้ในเครื่องให้เอง (`ollama serve` ฟังเฉพาะ 127.0.0.1) แล้วโหลดโมเดลที่เลือกไว้ล่วงหน้า ป้ายใต้เมนูจะเปลี่ยนจาก **กำลังเปิด Ollama…** เป็น **กำลังโหลดโมเดล…** แล้วเป็น **พร้อมใช้** เมื่อปิด LoreLens แอปจะปิด Ollama ที่แอปเปิดเองให้ด้วย ส่วน Ollama ที่คุณเปิดไว้เอง (เช่นไอคอน Ollama ที่ถาดระบบ) จะไม่ถูกปิด LoreLens ไม่ดาวน์โหลดหรือติดตั้ง Ollama หรือโมเดลให้ ปิดตัวเลือกนี้ได้ใน **ตั้งค่าและตรวจระบบ**
+
+บนเครื่องที่ทดสอบ การเปิด Ollama ใช้ประมาณ 12 วินาที และการโหลด `gemma4:e2b` ประมาณ 8 วินาที ถ้าอยากให้เร็วกว่านี้ ให้ Ollama เปิดพร้อม Windows ตามค่าเริ่มต้นของตัวติดตั้ง Ollama แล้ว LoreLens จะเหลือแค่โหลดโมเดล
 
 โปรแกรมอยู่ที่ `%LOCALAPPDATA%\Programs\LoreLens` ข้อมูลอยู่ที่ `%LOCALAPPDATA%\LoreLens` อัปเกรดโดยติดตั้งเวอร์ชันใหม่ทับ ถอนการติดตั้งจาก Settings > Apps > LoreLens ข้อมูลยังเก็บไว้ ไฟล์ exe ยังไม่ได้เซ็นชื่อ Windows SmartScreen อาจเตือนตอนเปิดครั้งแรก
 
@@ -55,7 +61,7 @@ LoreLens อ่านเฉพาะพิกเซลในบริเวณ�
 .\.venv\Scripts\python.exe packaging\build_exe.py
 ```
 
-ผลลัพธ์อยู่ที่ `dist\LoreLens-Windows-x64.zip`
+ผลลัพธ์อยู่ที่ `dist\LoreLens-Setup-<เวอร์ชัน>.exe` และ `dist\LoreLens-Windows-x64.zip`
 
 ## เริ่มใช้งานจากซอร์สบน Windows
 

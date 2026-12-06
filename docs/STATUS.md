@@ -257,3 +257,21 @@
 - Rebuilt `dist/LoreLens-Windows-x64.zip`. The exe opened as `LoreLens · AION 2` with Python removed from PATH and isolated application data, created the journal and closed with exit code 0.
 - Not verified: the new layout at 125%/150% scaling on a physical display and a physical `Ctrl+Alt+R` press while a game has focus.
 
+## 2026-12-07 one-file setup and ready on launch (v0.7.0)
+
+### What changed
+
+- `packaging/build_exe.py` now also builds `dist/LoreLens-Setup-0.7.0.exe` (89 MB, PyInstaller one-file, standard library only). It asks for confirmation, runs the bundled `Install-LoreLens.ps1` hidden, reports failures in Thai, warns when Ollama is not installed and offers to open LoreLens. `--quiet`, `--install-root`, `--shortcut-dir` and `--registry-name` allow silent and isolated installs.
+- `Install-LoreLens.ps1` refuses (exit 4) to replace a non-empty folder that has no `LoreLens.exe`, so a mistaken install root cannot wipe user files.
+- On launch, if Ollama does not answer, LoreLens starts the installed `ollama.exe serve` bound to 127.0.0.1, waits up to 30 s, lists models and preloads the selected one. The sidebar pill shows กำลังเปิด Ollama… → กำลังโหลดโมเดล… → พร้อมใช้, or the reason it failed. Closing LoreLens stops only an Ollama it started. Settings has a switch for this (on by default) and its Ollama check starts Ollama too when the switch is on.
+
+### Measured on this machine
+
+- Real `ollama.exe` 0.40.21 started by `OllamaService` on a spare port (to leave the user's running Ollama alone): answered after 12.4 s, loaded `gemma4:e2b` in 8.1 s, translated a line in 0.55 s. After `stop()`, both `ollama.exe serve` and its `llama-server.exe` child were gone.
+- Setup exe in isolated folders: silent install 9.2 s (exe, shortcut, uninstall entry 0.7.0), upgrade over it 6.1 s, a folder with another file refused with exit 4 and the file kept, the installed exe opened `LoreLens · AION 2` with Python removed from PATH, preloaded the model into the already-running Ollama and closed with exit code 0 without stopping that Ollama; uninstall removed program, shortcut and entry and kept data.
+- `python -m unittest discover -s tests -v` passed 120 tests; `python -m compileall -q lorelens tests packaging` passed.
+
+### Not verified
+
+- The setup's dialogs clicked by hand (the dialog path is covered by mocked tests only), SmartScreen on another PC, and auto-start on a PC where the Ollama tray app is installed but quit (only `ollama serve` directly was tested).
+
