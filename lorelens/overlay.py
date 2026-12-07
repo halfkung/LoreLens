@@ -78,6 +78,10 @@ class CaptionOverlay(QWidget):
         self.excluded = False
         self.text = ''
         self.dimmed = False
+        # Armed while live mode reads the game: the window then stays up, empty and see-through, between lines.
+        # Showing and hiding a top-most window over a full-screen game on every line can make Windows switch the
+        # game in and out of its direct presentation path, which may show as a hitch; staying up avoids that.
+        self.armed = False
         # A dimmed caption belongs to the previous line. It stays so the player can finish reading, but not for
         # long if the new line's translation does not come.
         self.dim_timer = QTimer(self)
@@ -125,10 +129,29 @@ class CaptionOverlay(QWidget):
             self.reveal()
 
     def reveal(self):
+        self.label.show()
         self.place()
         self.show()
         if not self.excluded:
             self.excluded = exclude_from_capture(self)
+
+    def set_armed(self, armed):
+        self.armed = armed
+        if self.adjusting or self.text and not self.user_hidden:
+            return
+        self.rest()
+
+    def rest(self):
+        """No caption: keep an empty, see-through window while armed, otherwise hide it."""
+        if self.armed and not self.user_hidden:
+            self.label.hide()
+            if not self.isVisible():
+                self.place()
+                self.show()
+                if not self.excluded:
+                    self.excluded = exclude_from_capture(self)
+        else:
+            self.hide()
 
     def dim_caption(self, keep_ms=6000):
         """A new line is being translated: keep the previous caption, dimmed, so it can still be read."""
@@ -148,7 +171,7 @@ class CaptionOverlay(QWidget):
         self.set_dimmed(False)
         self.text = ''
         if not self.adjusting:
-            self.hide()
+            self.rest()
 
     def toggle_hidden(self):
         self.user_hidden = not self.user_hidden
@@ -156,6 +179,8 @@ class CaptionOverlay(QWidget):
             self.hide()
         elif self.text:
             self.reveal()
+        else:
+            self.rest()
         return self.user_hidden
 
     def set_adjusting(self, enabled):
@@ -171,7 +196,7 @@ class CaptionOverlay(QWidget):
             if self.text and not self.user_hidden:
                 self.reveal()
             else:
-                self.hide()
+                self.rest()
 
     def mousePressEvent(self, event):
         if self.adjusting and event.button() == Qt.MouseButton.LeftButton:

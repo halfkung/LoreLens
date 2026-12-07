@@ -24,6 +24,8 @@
     {"url":"https://en.wikipedia.org/wiki/Aion_(video_game)","scope":"โลก Atreia และเผ่าจาก AION ภาคแรก", "reviewed":"2026-12-06"}
   ],
   "spoiler_policy":"introductory facts only; expand with reviewed user-approved facts",
+  "live_region": [0.07, 0.72, 0.93, 0.97],
+  "live_region_note": "Cutscene subtitle band as fractions of the screen (left, top, right, bottom), from the area a player picked around AION 2 cutscene subtitles at 2560x1440 on 2026-12-07. Players can pick their own.",
   "live_policy": {
     "checked": "2026-12-07",
     "note": "นโยบายของ NC ห้ามสร้าง แจกจ่าย หรือใช้โปรแกรมภายนอกที่รบกวนเกมหรือให้ความได้เปรียบ และลงโทษบัญชีที่ฝ่าฝืนเป็นประจำ ณ วันที่ตรวจ ยังไม่พบประกาศของ NC ที่อนุญาตหรือห้ามโปรแกรมแปลหน้าจอโดยตรง มีเครื่องมือเชิงพาณิชย์ที่แปลหน้าจอ AION 2 อยู่ แต่นั่นไม่ใช่คำยืนยันจาก NC",

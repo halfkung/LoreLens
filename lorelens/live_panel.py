@@ -15,15 +15,17 @@ from .appearance import card, keycap, page_header, set_state, step_marker
 from .core import LocalClient
 from .game_watch import foreground_exe, restore_foreground, visible_windows
 from .hotkeys import DEFAULT_HOTKEYS, HOTKEY_NAMES, GlobalHotkeys, native_hotkey
-from .live import DiagnosticsLog, LiveSession, global_area, grab_area, screen_area, screen_named
+from .live import (DiagnosticsLog, LiveSession, global_area, grab_area, screen_area, screen_named,
+                   screen_of_window)
+from .storage import valid_region
 from .overlay import FONT_SIZES, CaptionOverlay
 from .quick_bar import QuickBar
 from .screen_picker import pick_screen_region
 
 NOTICE_VERSION = 2
 SIZE_LABELS = {'small': 'เล็ก', 'medium': 'กลาง', 'large': 'ใหญ่'}
-# Most games put cutscene subtitles in a band above the bottom edge, centred. A starting point for games that
-# open straight into a cutscene, before there is a chance to pick the area.
+# Most games put cutscene subtitles in a band above the bottom edge, centred. Used until the user picks an area,
+# unless the game's profile gives its own `live_region`, so live mode can start without dragging a frame first.
 DEFAULT_REGION = (0.12, 0.78, 0.88, 0.95)
 CENTER_REGION = (0.12, 0.35, 0.88, 0.66)
 # With the GPU to itself, gemma4:e2b translated a line in 0.8 s (median, real capture). Two lines in a row above
@@ -370,9 +372,9 @@ class LivePanel(QWidget):
         self.pick = QPushButton('เลือกบนจอ')
         self.pick.setToolTip('ลากกรอบรอบซับบนจอ (ระหว่างเล่นกด Ctrl+Alt+R)')
         self.pick.clicked.connect(lambda: self.pick_region())
-        self.preset = QPushButton('ซับกลางล่างจอ')
+        self.preset = QPushButton('ค่าเริ่มต้น')
         self.preset.setObjectName('ghost')
-        self.preset.setToolTip('ใช้แถบกลางล่างของจอหลัก เหมาะกับเกมที่เข้าคัตซีนทันทีจนเลือกบริเวณไม่ทัน')
+        self.preset.setToolTip('กลับไปใช้บริเวณซับมาตรฐานของเกมนี้ (ไม่มีก็ใช้แถบกลางล่างจอ) บนจอที่เกมเปิดอยู่')
         self.preset.clicked.connect(lambda: self.use_default_region())
         actions.addWidget(self.pick)
         actions.addWidget(self.preset)
@@ -493,6 +495,9 @@ class LivePanel(QWidget):
         self.session.running_changed.connect(self.refresh)
         self.session.paused_changed.connect(self.refresh)
         self.session.paused_changed.connect(self.update_live_hotkeys)
+        self.session.running_changed.connect(self.update_overlay_armed)
+        self.session.paused_changed.connect(self.update_overlay_armed)
+        self.show_overlay.toggled.connect(self.update_overlay_armed)
         self.quick = QuickBar()
         self.quick.pick.connect(self.quick_pick)
         self.quick.translate.connect(self.quick_translate)
@@ -503,6 +508,8 @@ class LivePanel(QWidget):
         self.quick.dismissed.connect(self.quick_dismissed)
         self.quick.moved.connect(self.save_quick_position)
         self.session.busy.connect(self.quick.set_busy)
+        # Repeated every second while waiting, so keep each one short: it must not outlast the wait.
+        self.session.waiting.connect(lambda text: self.quick.notice(text, 2000))
         self.quick_settings = {'enabled': True, 'position': None, 'screen': None}
         self.quick_closed_for = None
         if self.journal is not None:
@@ -533,6 +540,9 @@ class LivePanel(QWidget):
                 self.overlay_settings = self.journal.overlay_settings(game)
             except sqlite3.Error as error:
                 self.status.setText(f'อ่านการตั้งค่าแปลสดไม่ได้ · {error}')
+        if self.region is None:
+            # Nothing picked yet: start from the game's standard subtitle area instead of asking for a frame.
+            self.region = (QGuiApplication.primaryScreen().name(), self.default_region())
         self.font_size.blockSignals(True)
         self.font_size.setCurrentIndex(max(0, self.font_size.findData(self.overlay_settings['size'])))
         self.font_size.blockSignals(False)
@@ -566,7 +576,9 @@ class LivePanel(QWidget):
     def refresh(self, *_):
         running = self.session.running
         region = self.region_text()
-        if region:
+        if region and self.region_is_default():
+            self.region_label.setText(f'{self.region_caption()} · {region} · ถ้าไม่ตรงซับ กดเลือกบนจอ')
+        elif region:
             self.region_label.setText(region)
         elif self.region is not None:
             self.region_label.setText('ไม่พบจอที่เลือกไว้ เลือกบริเวณซับใหม่')
@@ -626,8 +638,8 @@ class LivePanel(QWidget):
         elif not consent:
             pill, big, hint = 'ตั้งค่าครั้งแรก', 'เตรียมแปลระหว่างเล่น', 'อ่านนโยบายและยืนยันสำหรับเกมนี้'
         elif not region:
-            pill, big, hint = 'ตั้งค่าครั้งแรก', 'เลือกตำแหน่งซับ', 'เลือกกรอบที่ตรงกับฉาก หรือใช้ซับล่างเป็นค่าเริ่มต้น'
-            self.start_button.setText('ใช้ซับล่าง')
+            pill, big, hint = 'ตั้งค่าครั้งแรก', 'เลือกตำแหน่งซับ', 'ไม่พบจอที่เลือกไว้ ใช้บริเวณซับมาตรฐานหรือเลือกกรอบใหม่'
+            self.start_button.setText('ใช้ค่าเริ่มต้น')
         elif not exe:
             pill, big, hint = 'ตั้งค่าครั้งแรก', 'จดจำหน้าต่างเกม', 'เปิดเกมหนึ่งครั้งแล้วเลือกหน้าต่าง เพื่อให้แอปแปลเฉพาะตอนอยู่ในเกม'
             self.start_button.setText('เลือกหน้าต่างเกม')
@@ -647,9 +659,36 @@ class LivePanel(QWidget):
             return 'ยังไม่ได้เลือกกรอบ'
         if self.region[1] == CENTER_REGION:
             return 'ข้อความกลางจอ'
-        if self.region[1] == DEFAULT_REGION:
-            return 'ซับกลางล่างจอ'
+        if self.region_is_default():
+            return 'บริเวณซับมาตรฐานของเกม' if self.profile_region() else 'ซับกลางล่างจอ'
         return 'กรอบที่เลือกเอง'
+
+    def profile_region(self):
+        """The game's standard subtitle area from its profile (fractions of the screen), or None."""
+        value = self.profile.get('live_region') if isinstance(self.profile, dict) else None
+        try:
+            region = tuple(float(part) for part in value)
+        except (TypeError, ValueError):
+            return None
+        return region if valid_region(region) else None
+
+    def default_region(self):
+        return self.profile_region() or DEFAULT_REGION
+
+    def region_is_default(self):
+        return self.region is not None and tuple(self.region[1]) == tuple(self.default_region())
+
+    def follow_game_screen(self, hwnd):
+        """A default area belongs on the screen the game is on, which is not known until the game is in front."""
+        if not self.region_is_default():
+            return
+        screen = screen_of_window(hwnd)
+        if screen is None or screen.name() == self.region[0]:
+            return
+        self.region = (screen.name(), self.region[1])
+        self.session.area_changed()
+        self.update_overlay_target()
+        self.refresh()
 
     # Region and overlay
     def pick_region(self, from_hotkey=False):
@@ -680,13 +719,17 @@ class LivePanel(QWidget):
             return False
         return self.save_region(*chosen, 'จำบริเวณซับแล้ว')
 
-    def use_default_region(self, region=DEFAULT_REGION):
-        screen = (screen_named(self.region[0]) if self.region else None) or QGuiApplication.primaryScreen()
-        name = 'ข้อความกลางจอ' if region == CENTER_REGION else 'ซับกลางล่างจอ'
+    def use_default_region(self, region=None):
+        region = region or self.default_region()
+        hwnd = self.game_foreground()
+        screen = ((screen_of_window(hwnd) if hwnd else None)
+                  or (screen_named(self.region[0]) if self.region else None) or QGuiApplication.primaryScreen())
+        name = 'ข้อความกลางจอ' if region == CENTER_REGION else (
+            'บริเวณซับมาตรฐานของเกม' if self.profile_region() else 'ซับกลางล่างจอ')
         return self.save_region(screen.name(), region, f'ใช้{name} · กด {self.bindings["region"]} เพื่อเลือกใหม่')
 
     def switch_preset(self):
-        region = DEFAULT_REGION if self.region and self.region[1] == CENTER_REGION else CENTER_REGION
+        region = self.default_region() if self.region and self.region[1] == CENTER_REGION else CENTER_REGION
         if self.game_foreground() and self.consent():
             self.use_default_region(region)
 
@@ -751,6 +794,12 @@ class LivePanel(QWidget):
         elif self.capture_allowed() and not self.session.paused and self.thai.toPlainText():
             self.overlay.show_caption(self.thai.toPlainText())
 
+    def update_overlay_armed(self, *_):
+        """Keep the caption window up while live mode reads the game in front, so it is not shown and hidden
+        over the game on every line."""
+        self.overlay.set_armed(self.session.running and not self.session.paused and self.show_overlay.isChecked()
+                               and self.region_text() is not None)
+
     def clear_caption(self):
         self.overlay.clear_caption()
         self.thai.clear()
@@ -766,6 +815,10 @@ class LivePanel(QWidget):
                 and bool(self.game_foreground()))
 
     def sync_focus(self):
+        if self.session.running and self.region_is_default():
+            hwnd = self.game_foreground()
+            if hwnd:
+                self.follow_game_screen(hwnd)
         self.session.set_paused(self.user_paused or not self.capture_allowed())
 
     def set_user_paused(self, paused):
@@ -796,11 +849,11 @@ class LivePanel(QWidget):
         return lambda: LocalClient().translate_result(model, profile, image=image, journal=journal, recent=recent,
                                                       reuse=reuse)
 
-    def warm_job(self):
+    def warm_job(self, first=False):
         model = self.model_source()
         if not model:
             raise ValueError('ยังไม่มีโมเดล Gemma ที่รองรับ')
-        return lambda: LocalClient().load(model)
+        return lambda: LocalClient().load(model, warm_up=first)
 
     def toggle_running(self):
         if self.session.running:
@@ -812,8 +865,9 @@ class LivePanel(QWidget):
         if self.consent() is None and not self.ask_consent():
             return
         if not self.region_text():
+            # The saved screen is gone (a monitor was unplugged): fall back to the standard area and go on.
             self.use_default_region()
-        elif not self.game_executable():
+        if not self.game_executable():
             self.choose_game_window()
         elif self.start_live():
             self.session.set_auto(True)
@@ -839,8 +893,11 @@ class LivePanel(QWidget):
             self.status.setText('ยืนยันความเสี่ยงและเลือกหน้าต่างเกมในหน้าแปลสด')
             return False
         self.adjust.setChecked(False)
+        hwnd = self.game_foreground()
+        if hwnd:
+            self.follow_game_screen(hwnd)
         self.update_overlay_target()
-        self.session.start(paused=not self.game_foreground())
+        self.session.start(paused=not hwnd)
         self.update_live_hotkeys()
         self.refresh()
         return True
@@ -1101,7 +1158,11 @@ class LivePanel(QWidget):
         self.session.set_auto(enabled)
 
     def busy(self):
-        return self.session.active()
+        """A translation is running. Keeping the model warm is not the user's work and does not count."""
+        return self.session.worker is not None
+
+    def warming(self):
+        return self.session.warmer
 
     def set_diagnostics(self, path):
         """path: where to write the numbers-only live log, or None to stop writing it."""

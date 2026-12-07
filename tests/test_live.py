@@ -1,3 +1,5 @@
+import base64
+import io
 import json
 import os
 import sqlite3
@@ -49,6 +51,32 @@ LINE = 'Hold the Bulwark until the Daevas return at dawn.'
 
 
 class TestCaptionChange(unittest.TestCase):
+    def test_mask_around_bright_pixels_equals_the_whole_area_mask(self):
+        from PIL import ImageChops
+        from lorelens.live import EDGE_LEVEL, TEXT_LEVEL
+
+        def whole(image):
+            gray = image.convert('L')
+            spread = ImageChops.subtract(gray.filter(ImageFilter.MaxFilter(5)), gray.filter(ImageFilter.MinFilter(5)))
+            return ImageChops.multiply(gray.point(lambda v: 255 if v >= TEXT_LEVEL else 0),
+                                       spread.point(lambda v: 255 if v >= EDGE_LEVEL else 0))
+
+        import random
+        generator = random.Random(7)
+        frames = [Image.new('RGB', (400, 90), 'black'), Image.new('RGB', (400, 90), 'white')]
+        for index in range(12):
+            frame = Image.new('RGB', (400, 90), (30, 40, 50))
+            draw = ImageDraw.Draw(frame)
+            for _ in range(8):
+                x, y, level = generator.randrange(400), generator.randrange(90), generator.randrange(40, 250)
+                draw.rectangle((x, y, x + generator.randrange(10, 150), y + generator.randrange(5, 60)), fill=(level,) * 3)
+            frame = frame.filter(ImageFilter.GaussianBlur(3))
+            # Text touching the edges checks the box clipped at the image border.
+            ImageDraw.Draw(frame).text((0 if index % 2 else 150, 0 if index % 3 else 40), f'Line {index}', fill='white')
+            frames.append(frame)
+        for frame in frames:
+            self.assertIsNone(ImageChops.difference(caption_mask(frame), whole(frame)).getbbox())
+
     def test_moving_background_is_not_a_new_subtitle(self):
         for kind in ('dark', 'bright'):
             for style in ('outline', 'shadow'):
@@ -325,16 +353,59 @@ class TestLiveSession(unittest.TestCase):
     def test_new_scene_clears_context_and_warm_loads_the_model(self):
         loaded = []
         session = LiveSession(lambda: scene(LINE), lambda image, recent: (lambda: TranslationResult(LINE, 'x')),
-                              warm=lambda: (lambda: loaded.append(True)))
+                              warm=lambda first=False: (lambda: loaded.append(first)))
         self.addCleanup(session.stop)
         session.recent.add(TranslationResult(LINE, 'x'))
         session.new_scene()
         self.assertEqual(len(session.recent), 0)
         session.start()
         self.wait_for(lambda: loaded and session.warmer is None)
+        self.assertEqual(loaded, [True], 'starting live mode runs the model once so the GPU is ready')
         self.assertTrue(session.warm_timer.isActive())
+        session.keep_warm()
+        self.wait_for(lambda: len(loaded) == 2 and session.warmer is None)
+        self.assertEqual(loaded, [True, False], 'the periodic keep-warm only keeps the model loaded')
         session.stop()
         self.assertFalse(session.warm_timer.isActive())
+
+    def test_a_slow_model_is_reported_instead_of_looking_stuck(self):
+        # After a graphics driver update the first request took 70 s with no sign of life (2026-12-07).
+        release = threading.Event()
+        session, _ = self.make([scene(LINE), scene('A different line is now shown.')],
+                               [TranslationResult(LINE, 'x'), TranslationResult('A different line is now shown.', 'y')],
+                               delay=release)
+        session.slow_wait_s = 0
+        session.wait_timer.setInterval(20)
+        notices = []
+        session.waiting.connect(notices.append)
+        session.start()
+        session.translate_now()
+        self.wait_for(lambda: any('รอโมเดล' in notice for notice in notices))
+        self.assertTrue(any('ยังรอโมเดลอยู่' in status for status in self.statuses))
+        session.translate_now()  # pressed again while the first line is still being read
+        self.assertIn('กำลังแปลบรรทัดก่อนหน้า', self.statuses[-1])
+        release.set()
+        self.wait_for(lambda: self.shown and session.worker is None and not session.wait_timer.isActive())
+        self.assertEqual(self.shown, [('y', False)], 'the newer line is read once the first request returns')
+        self.assertFalse(session.wait_timer.isActive(), 'the notice stops once the model has answered')
+
+    def test_slow_first_warm_up_is_reported_and_ends_with_ready(self):
+        release = threading.Event()
+        session = LiveSession(lambda: scene(LINE), lambda image, recent: (lambda: TranslationResult(LINE, 'x')),
+                              warm=lambda first=False: (lambda: release.wait(2)))
+        self.addCleanup(session.stop)
+        session.slow_wait_s = 0
+        session.wait_timer.setInterval(20)
+        statuses, notices = [], []
+        session.status.connect(statuses.append)
+        session.waiting.connect(notices.append)
+        session.start()
+        self.wait_for(lambda: any('รอโมเดล' in notice for notice in notices))
+        release.set()
+        self.wait_for(lambda: session.warmer is None)
+        self.assertEqual(notices[-1], 'โมเดลพร้อมแล้ว')
+        self.assertIn('พร้อมใช้', statuses[-1])
+        self.assertFalse(session.wait_timer.isActive())
 
 
 class TestLocalLoad(unittest.TestCase):
@@ -348,6 +419,53 @@ class TestLocalLoad(unittest.TestCase):
         with patch.object(client, '_request', side_effect=RuntimeError('Ollama ตอบกลับ HTTP 404 ตรวจ log ของ Ollama')):
             with self.assertRaisesRegex(RuntimeError, 'ไม่พบโมเดล'):
                 client.load('gemma4:e2b')
+
+    def test_vram_saving_adds_the_same_gpu_split_to_every_model_request(self):
+        from lorelens import core
+        self.addCleanup(core.set_low_vram, False)
+        self.addCleanup(core._block_counts.clear)
+        core._block_counts.clear()
+        client = LocalClient()
+        sent = []
+
+        def send(path, data=None, timeout=120):
+            sent.append((path, data))
+            if path == '/api/show':
+                return {'model_info': {'general.architecture': 'gemma4', 'gemma4.block_count': 35,
+                                       'gemma4-assistant.block_count': 4}}
+            return {}
+        with patch.object(client, '_send', side_effect=send):
+            client._request('/api/generate', {'model': 'gemma4:e2b', 'keep_alive': '10m'})
+            self.assertNotIn('options', sent[-1][1], 'off by default: requests are unchanged')
+            core.set_low_vram(True)
+            client._request('/api/generate', {'model': 'gemma4:e2b', 'keep_alive': '10m'})
+            client._request('/api/chat', {'model': 'gemma4:e2b', 'options': {'num_ctx': 4096}})
+            client._request('/api/tags')
+        requests = [data for path, data in sent if path in ('/api/generate', '/api/chat')]
+        self.assertEqual(requests[1]['options'], {'num_gpu': 35}, 'one layer short of the 36: reader on the CPU')
+        self.assertEqual(requests[2]['options'], {'num_ctx': 4096, 'num_gpu': 35})
+        self.assertEqual([path for path, _ in sent].count('/api/show'), 1, 'the layer count is asked once')
+        self.assertIsNone(sent[-1][1], 'other requests are unchanged')
+        core._block_counts.clear()
+        with patch.object(client, '_send', side_effect=[RuntimeError('down'), {}]) as failing:
+            client._request('/api/chat', {'model': 'gemma4:e2b'})
+        self.assertNotIn('options', failing.call_args.args[1], 'unknown layer count: sent unchanged')
+
+    def test_warm_up_reads_a_subtitle_sized_picture_with_a_long_timeout(self):
+        client = LocalClient()
+        with patch.object(client, '_request', return_value={}) as request:
+            client.load('gemma4:e2b', keep_alive='10m', warm_up=True)
+        self.assertEqual([call.args[0] for call in request.call_args_list],
+                         ['/api/generate', '/api/chat', '/api/chat'])
+        chat = request.call_args_list[1]
+        body = chat.args[1]
+        self.assertEqual(len(body['messages'][0]['images']), 1)
+        picture = Image.open(io.BytesIO(base64.b64decode(body['messages'][0]['images'][0])))
+        self.assertGreaterEqual(picture.width, 1000, 'a tiny picture leaves the GPU code for real subtitles cold')
+        self.assertLessEqual(body['options']['num_predict'], 16)
+        self.assertEqual(body['keep_alive'], '10m')
+        self.assertFalse(body['think'])
+        self.assertGreaterEqual(chat.kwargs['timeout'], 180, 'a driver update can make the first run take minutes')
 
 
 class TestLiveStorage(unittest.TestCase):
@@ -413,6 +531,29 @@ class TestOverlayDimming(unittest.TestCase):
         QTest.qWait(80)
         self.assertFalse(overlay.isVisible(), 'a dimmed line does not stay when no translation follows')
         self.assertEqual(overlay.text, '')
+
+    def test_armed_window_stays_up_empty_between_lines(self):
+        from lorelens.overlay import CaptionOverlay
+        overlay = CaptionOverlay()
+        self.addCleanup(overlay.deleteLater)
+        overlay.set_target(QRect(0, 0, 1920, 1080), QRect(200, 800, 1500, 150))
+        overlay.set_armed(True)
+        self.assertTrue(overlay.isVisible())
+        self.assertFalse(overlay.label.isVisible(), 'armed but empty: nothing is drawn over the game')
+        overlay.show_caption('บรรทัดแรก')
+        self.assertTrue(overlay.label.isVisible())
+        overlay.clear_caption()
+        self.assertTrue(overlay.isVisible(), 'the window is not hidden and shown again for every line')
+        self.assertFalse(overlay.label.isVisible())
+        overlay.toggle_hidden()
+        self.assertFalse(overlay.isVisible(), 'the hide-captions hotkey still hides it')
+        overlay.toggle_hidden()
+        self.assertTrue(overlay.isVisible())
+        overlay.show_caption('บรรทัดสอง')
+        overlay.set_armed(False)
+        self.assertTrue(overlay.label.isVisible(), 'disarming keeps a caption that is still showing')
+        overlay.clear_caption()
+        self.assertFalse(overlay.isVisible(), 'not armed: no caption, no window')
 
 
 class TestOverlayPlacement(unittest.TestCase):
@@ -523,19 +664,46 @@ class TestLivePanel(unittest.TestCase):
         self.panel.revoke.click()
         self.assertIsNone(self.journal.live_consent('aion2'))
 
-    def test_start_requires_a_region_and_switching_game_stops(self):
+    def test_start_without_a_picked_area_uses_the_game_default_and_switching_game_stops(self):
+        # The user asked not to have to drag a frame before automatic translation (2026-12-08).
         self.journal.set_live_consent('aion2', 2, '2026-12-07')
         self.journal.set_live_region('aion2', None, None)
         self.panel.set_game('aion2', 'AION 2', self.profile)
+        self.assertEqual(self.panel.region[1], tuple(self.profile['live_region']))
+        self.assertIn('มาตรฐาน', self.panel.region_label.text())
         self.panel.start_button.click()
-        self.assertFalse(self.panel.session.running)
-        self.assertIsNotNone(self.journal.live_region('aion2'), 'the main action sets the default area')
-        self.journal.set_live_region('aion2', QApplication.primaryScreen().name(), (0.1, 0.7, 0.9, 0.9))
-        self.panel.set_game('aion2', 'AION 2', self.profile)
-        self.panel.start_button.click()
-        self.assertTrue(self.panel.session.running)
+        self.assertTrue(self.panel.session.running, 'one press starts with the standard area')
+        self.assertTrue(self.panel.session.auto)
+        self.assertIsNone(self.journal.live_region('aion2'), 'the standard area is not saved as a picked one')
         self.panel.set_game('other', 'Other', {})
         self.assertFalse(self.panel.session.running)
+        self.assertEqual(self.panel.region[1], (0.12, 0.78, 0.88, 0.95), 'no profile area: bottom-centre band')
+        self.panel.set_game('bad', 'Bad', {'live_region': [0.9, 0.1, 0.2, 2]})
+        self.assertEqual(self.panel.region[1], (0.12, 0.78, 0.88, 0.95), 'an invalid profile area is ignored')
+        self.journal.set_live_region('aion2', 'gone-screen', (0.1, 0.7, 0.9, 0.9))
+        self.panel.set_game('aion2', 'AION 2', self.profile)
+        self.panel.start_button.click()
+        self.assertTrue(self.panel.session.running, 'a missing monitor falls back to the standard area')
+        self.assertEqual(self.journal.live_region('aion2')[0], QApplication.primaryScreen().name())
+
+    def test_standard_area_follows_the_screen_the_game_is_on(self):
+        self.journal.set_live_consent('aion2', 2, '2026-12-07')
+        self.journal.set_live_region('aion2', None, None)
+        self.panel.set_game('aion2', 'AION 2', self.profile)
+        other = MagicMock()
+        other.name.return_value = 'game-screen'
+        screens = {'game-screen': QApplication.primaryScreen()}
+        with patch('lorelens.live_panel.screen_of_window', return_value=other) as where, \
+                patch('lorelens.live_panel.screen_named', side_effect=lambda name: screens.get(name)):
+            self.panel.start_button.click()
+            where.assert_called_with(42)
+            self.assertEqual(self.panel.region[0], 'game-screen')
+        self.panel.stop()
+        self.journal.set_live_region('aion2', QApplication.primaryScreen().name(), (0.1, 0.7, 0.9, 0.9))
+        self.panel.set_game('aion2', 'AION 2', self.profile)
+        with patch('lorelens.live_panel.screen_of_window', return_value=other):
+            self.panel.start_button.click()
+        self.assertEqual(self.panel.region[0], QApplication.primaryScreen().name(), 'a picked area stays put')
 
     def test_hotkeys_drive_the_session_and_overlay(self):
         self.journal.set_live_consent('aion2', 2, '2026-12-07')
@@ -559,6 +727,10 @@ class TestLivePanel(unittest.TestCase):
         self.panel.hotkeys.triggered.emit('toggle')
         self.assertTrue(self.panel.overlay.isVisible())
         self.panel.session.cleared.emit()
+        self.assertFalse(self.panel.overlay.label.isVisible(), 'the caption is gone')
+        self.assertEqual(self.panel.overlay.isVisible(), self.panel.overlay.armed,
+                         'the empty window stays only while live mode reads the game in front')
+        self.panel.session.stop()
         self.assertFalse(self.panel.overlay.isVisible())
 
     def test_job_uses_the_current_model_glossary_and_context(self):
@@ -603,7 +775,7 @@ class TestLivePanel(unittest.TestCase):
         self.panel.session.last_result = object()
         self.panel.preset.click()
         saved = self.journal.live_region('aion2')
-        self.assertEqual(saved[1], (0.12, 0.78, 0.88, 0.95))
+        self.assertEqual(saved[1], tuple(self.profile['live_region']), 'the game standard area')
         self.assertIsNone(self.panel.session.reference, 'a new area starts change tracking again')
         self.assertIsNone(self.panel.session.last_result)
         self.assertIn('Ctrl+Alt+R', self.panel.status.text())

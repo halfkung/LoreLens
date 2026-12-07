@@ -60,6 +60,12 @@ class SettingsDialog(QDialog):
                                     'ในเครื่องเท่านั้น ลบได้ตลอด')
         self.diagnostics.setChecked(current.get('live_diagnostics', '0') == '1')
         layout.addWidget(self.diagnostics)
+        self.low_vram = QCheckBox('ประหยัด VRAM ให้เกม (คืนการ์ดจอราว 1.2 GB แต่แปลช้าลงราว 0.8 วินาทีต่อบรรทัด)')
+        self.low_vram.setToolTip('ให้ส่วนอ่านภาพของโมเดลทำงานบน CPU แทนการ์ดจอ เหมาะกับการ์ดจอ 8 GB ที่เกมใช้ VRAM '
+                                 'จนเต็มแล้วกระตุก วัดบน RTX 4070 Laptop: VRAM ของโมเดลจาก 3.0 เหลือ 1.8 GB '
+                                 'เปลี่ยนแล้วโมเดลจะโหลดใหม่หนึ่งครั้ง')
+        self.low_vram.setChecked(current.get('low_vram', '0') == '1')
+        layout.addWidget(self.low_vram)
         self.check = QPushButton('ตรวจ Ollama ในเครื่อง')
         self.check.clicked.connect(self.diagnose)
         self.backup_button = QPushButton('สำรองข้อมูลทั้งหมด')
@@ -148,7 +154,8 @@ class SettingsDialog(QDialog):
             self.journal.save_preferences({'game': self.game_id if reopen else '', 'model': self.model.currentText(),
                                            'reopen_game': '1' if reopen else '0',
                                            'ollama_start': '1' if self.auto_start.isChecked() else '0',
-                                           'live_diagnostics': '1' if self.diagnostics.isChecked() else '0'})
+                                           'live_diagnostics': '1' if self.diagnostics.isChecked() else '0',
+                                           'low_vram': '1' if self.low_vram.isChecked() else '0'})
         except sqlite3.Error as error:
             self.show_error(str(error))
             return

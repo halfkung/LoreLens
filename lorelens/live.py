@@ -4,7 +4,9 @@ Only the pixels of the chosen area are read, through the standard desktop captur
 screen sharing uses). Nothing touches the game process, its memory, files, network traffic or input. Captured
 frames stay in memory and are never written to disk.
 """
+import ctypes
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -65,6 +67,39 @@ def screen_named(name):
     return None
 
 
+def screen_of_window(hwnd):
+    """The screen showing most of a window, or None. Qt on Windows keeps each screen's native top-left corner
+    (a 125% screen at -1920,0 reports a 1536x960 geometry at -1920,0), so the monitor's corner identifies it."""
+    if sys.platform != 'win32' or not hwnd:
+        return None
+
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [('cbSize', ctypes.c_ulong), ('rcMonitor', ctypes.c_long * 4), ('rcWork', ctypes.c_long * 4),
+                    ('dwFlags', ctypes.c_ulong)]
+
+    try:
+        user32 = ctypes.windll.user32
+        user32.MonitorFromWindow.restype = ctypes.c_void_p
+        user32.MonitorFromWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        monitor = user32.MonitorFromWindow(ctypes.c_void_p(int(hwnd)), 2)  # MONITOR_DEFAULTTONEAREST
+        info = MonitorInfo()
+        info.cbSize = ctypes.sizeof(MonitorInfo)
+        if not monitor or not user32.GetMonitorInfoW(ctypes.c_void_p(monitor), ctypes.byref(info)):
+            return None
+    except (AttributeError, OSError, ValueError):
+        return None
+    left, top, right, bottom = info.rcMonitor
+    for screen in QGuiApplication.screens():
+        geometry = screen.geometry()
+        if (geometry.x(), geometry.y()) == (left, top):
+            return screen
+    for screen in QGuiApplication.screens():
+        geometry, ratio = screen.geometry(), screen.devicePixelRatio()
+        if (round(geometry.width() * ratio), round(geometry.height() * ratio)) == (right - left, bottom - top):
+            return screen
+    return None
+
+
 def screen_area(screen, region):
     """The region (fractions of the screen) as a rectangle in the screen's own logical coordinates."""
     geometry = screen.geometry()
@@ -94,12 +129,25 @@ def grab_area(screen, region):
 
 
 def caption_mask(image):
+    """Text-like pixels: bright, with a sharp edge within 2 px.
+
+    The 5x5 edge filters are run only on the box around bright pixels (plus their 2 px reach), which gives the
+    same mask: dark pixels are never text. It runs on the GUI thread four times a second; at 2175x358 the whole
+    area took about 61 ms, the box 2.6 ms over dark scenery and 47 ms over bright scenery."""
     if image is None:
         return None
     gray = image.convert('L')
-    spread = ImageChops.subtract(gray.filter(ImageFilter.MaxFilter(5)), gray.filter(ImageFilter.MinFilter(5)))
-    return ImageChops.multiply(gray.point(lambda value: 255 if value >= TEXT_LEVEL else 0),
-                               spread.point(lambda value: 255 if value >= EDGE_LEVEL else 0))
+    bright = gray.point(lambda value: 255 if value >= TEXT_LEVEL else 0)
+    box = bright.getbbox()
+    if box is None:
+        return bright
+    reach = 2
+    left, top = max(box[0] - reach, 0), max(box[1] - reach, 0)
+    part = gray.crop((left, top, min(box[2] + reach, gray.width), min(box[3] + reach, gray.height)))
+    spread = ImageChops.subtract(part.filter(ImageFilter.MaxFilter(5)), part.filter(ImageFilter.MinFilter(5)))
+    edges = Image.new('L', gray.size, 0)
+    edges.paste(spread.point(lambda value: 255 if value >= EDGE_LEVEL else 0), (left, top))
+    return ImageChops.multiply(bright, edges)
 
 
 def mask_pixels(mask):
@@ -175,17 +223,22 @@ def normalized(text):
     return ' '.join(text.split()).casefold()
 
 
+READY_MESSAGE = 'แปลสดพร้อมใช้ · กดปุ่มลัดเพื่อแปลซับ หรือเปิดแปลอัตโนมัติ'
+
+
 class LiveSession(QObject):
     """Translate the subtitle area on request or whenever it changes, one model request at a time.
 
     `grab()` returns the current area as a PIL image on the GUI thread. `make_job(image_bytes, recent)` and
-    `warm()` are called on the GUI thread and return callables that run in a worker thread: the first produces a
-    TranslationResult, the second loads the model.
+    `warm(first)` are called on the GUI thread and return callables that run in a worker thread: the first produces
+    a TranslationResult, the second loads the model (and on `first`, when live mode starts, runs it once so the
+    GPU is ready before the first subtitle).
     """
     shown = Signal(object, float, bool)
     cleared = Signal()
     superseded = Signal()  # a new line is on screen: keep the old Thai caption, dimmed, until its translation
     status = Signal(str)
+    waiting = Signal(str)  # short notice for the bar over the game while the model is slow to answer
     busy = Signal(bool)
     auto_changed = Signal(bool)
     running_changed = Signal(bool)
@@ -199,8 +252,9 @@ class LiveSession(QObject):
     typing_wait_ms = 4000
     settle_ms = 100  # second look soon after a change, instead of a full tick later
     min_gap_ms = 800
-    max_gap_ms = 2000
+    max_gap_ms = 4000  # a line confirmed again over moving scenery; a clearly new line never waits for it
     warm_ms = 90_000
+    slow_wait_s = 8  # say that the model is still working once a request takes this long
     error_limit = 3
     dark_ticks_hint = 10
 
@@ -221,6 +275,11 @@ class LiveSession(QObject):
         self.timer.timeout.connect(self.tick)
         self.warm_timer = QTimer(self)
         self.warm_timer.timeout.connect(self.keep_warm)
+        self.busy_since = None
+        self.warming_since = None  # the first warm-up of a start is running
+        self.wait_timer = QTimer(self)
+        self.wait_timer.setInterval(1000)
+        self.wait_timer.timeout.connect(self.report_wait)
         # Optional diagnostics: trace(event, fields) receives numbers only (timings, change ratios, decisions),
         # never images or text, so thresholds can be tuned against a real game.
         self.trace = None
@@ -257,9 +316,9 @@ class LiveSession(QObject):
         self.reset()
         self.recent.clear()
         self.running_changed.emit(True)
-        self.status.emit('แปลสดพร้อมใช้ · กดปุ่มลัดเพื่อแปลซับ หรือเปิดแปลอัตโนมัติ')
+        self.status.emit(READY_MESSAGE)
         if self.warm is not None:
-            self.keep_warm()
+            self.keep_warm(first=True)
             self.warm_timer.start(self.warm_ms)
 
     def stop(self):
@@ -270,6 +329,8 @@ class LiveSession(QObject):
         self.generation += 1
         self.timer.stop()
         self.warm_timer.stop()
+        self.wait_timer.stop()
+        self.warming_since = None
         self.pending = None
         if self.auto:
             self.auto = False
@@ -317,20 +378,34 @@ class LiveSession(QObject):
             self.timer.start(self.tick_ms)
         self.paused_changed.emit(paused)
 
-    def keep_warm(self):
+    def keep_warm(self, first=False):
         if not self.running or self.warm is None or self.warmer is not None:
             return
         try:
-            job = self.warm()
+            job = self.warm(first)
         except (ValueError, OSError, RuntimeError) as error:
             self.status.emit(f'เตรียมโมเดลไม่สำเร็จ · {error}')
             return
         self.warmer = BackgroundTask(job, self)
         generation = self.generation
+        if first:
+            self.warming_since = time.monotonic()
+            self.wait_timer.start()
+            self.warmer.ready.connect(self.warm_ready)
         self.warmer.failed.connect(lambda message: self.warm_failed(message, generation))
         self.warmer.connection_failed.connect(lambda message: self.report_connection_failure(message, generation))
         self.warmer.finished.connect(self.warm_finished)
         self.warmer.start()
+
+    def warm_ready(self, _result):
+        waited = time.monotonic() - self.warming_since if self.warming_since is not None else 0.0
+        self.warming_since = None  # `finished` comes later; the wait notice must not fire in between
+        if self.worker is None:
+            self.wait_timer.stop()
+        if self.running and self.worker is None and waited >= self.slow_wait_s:
+            # The slow-wait notice was showing; say that the wait is over.
+            self.status.emit(READY_MESSAGE)
+            self.waiting.emit('โมเดลพร้อมแล้ว')
 
     def warm_failed(self, message, generation):
         if generation == self.generation:
@@ -339,6 +414,26 @@ class LiveSession(QObject):
     def warm_finished(self):
         self.warmer.deleteLater()
         self.warmer = None
+        self.warming_since = None
+        if self.worker is None:
+            self.wait_timer.stop()
+
+    def report_wait(self):
+        """Once a request has taken long, say so every second: the first request after a graphics driver update
+        can take a minute or two, and silence looks like the app has stopped working."""
+        now = time.monotonic()
+        if self.worker is not None and self.busy_since is not None:
+            seconds = int(now - self.busy_since)
+        elif self.warming_since is not None:
+            seconds = int(now - self.warming_since)
+        else:
+            self.wait_timer.stop()
+            return
+        if seconds < self.slow_wait_s:
+            return
+        self.status.emit(f'ยังรอโมเดลอยู่ {seconds} วินาที · ครั้งแรกหลังติดตั้งหรืออัปเดตไดรเวอร์การ์ดจอ '
+                         'อาจนาน 1–2 นาที ครั้งต่อไปจะเร็วขึ้น')
+        self.waiting.emit(f'รอโมเดล {seconds} วิ · ครั้งแรกหลังอัปเดตไดรเวอร์อาจนาน 1–2 นาที')
 
     def capture(self):
         try:
@@ -373,6 +468,8 @@ class LiveSession(QObject):
             return
         if self.worker is not None:
             self.pending = image
+            self.status.emit('กำลังแปลบรรทัดก่อนหน้า · จะอ่านบรรทัดนี้ต่อทันทีที่เสร็จ')
+            self.waiting.emit('กำลังแปลบรรทัดก่อนหน้า · จะอ่านบรรทัดนี้ต่อ')
             return
         self.submit(data, fingerprint)
 
@@ -481,6 +578,8 @@ class LiveSession(QObject):
         self.worker.failed.connect(lambda message: self.fail(message, generation))
         self.worker.connection_failed.connect(lambda message: self.report_connection_failure(message, generation))
         self.worker.finished.connect(self.worker_finished)
+        self.busy_since = started
+        self.wait_timer.start()
         self.busy.emit(True)
         self.worker.start()
 
@@ -533,6 +632,9 @@ class LiveSession(QObject):
     def worker_finished(self):
         self.worker.deleteLater()
         self.worker = None
+        self.busy_since = None
+        if self.warming_since is None:
+            self.wait_timer.stop()
         self.busy.emit(False)
         image, self.pending = self.pending, None
         if self.running and not self.paused and self.can_capture() and image is not None and self.candidate is None:

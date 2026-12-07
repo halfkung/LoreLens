@@ -8,7 +8,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 from .storage import Journal
 
@@ -283,6 +283,30 @@ def payload(model, profile, text='', image=None, *, has_glossary_terms=False, re
         request['think'] = False
     return request
 
+WARM_UP_TIMEOUT = 300
+
+
+def warm_up_request(model, keep_alive):
+    """A subtitle-sized picture and a short answer, to run the GPU code a real subtitle uses. Measured with the
+    CUDA cache disabled (as after a driver update): the first real line then took 1.6 s; with a 64x32 picture
+    3.3 s; with no warm-up 46 s after a 53 s load."""
+    buffer = io.BytesIO()
+    picture = Image.new('RGB', (1600, 260), 'black')  # the size of a wide subtitle area after render_screenshot
+    ImageDraw.Draw(picture).text((40, 120), 'Warming up.', fill='white')
+    picture.save(buffer, 'PNG')
+    request = {
+        'model': model,
+        'stream': False,
+        'messages': [{'role': 'user', 'content': 'Reply OK.',
+                      'images': [base64.b64encode(buffer.getvalue()).decode('ascii')]}],
+        'options': {'temperature': 0, 'num_ctx': NUM_CTX, 'num_predict': 8},
+        'keep_alive': keep_alive,
+    }
+    if model.startswith('gemma4:'):
+        request['think'] = False
+    return request
+
+
 def split_excerpts(text, size):
     excerpts, current = [], []
     length = 0
@@ -350,11 +374,50 @@ class OllamaConnectionError(RuntimeError):
     """The local service could not be reached or the connection dropped."""
 
 
+# VRAM-saving mode (a setting, off by default). Measured on an RTX 4070 Laptop GPU with gemma4:e2b and Ollama
+# 0.40.21 (docs/STATUS.md): with every layer on the GPU the model takes 3.0 GB of VRAM and a line 0.53 s; with one
+# layer left off, Ollama also runs the picture reader on the CPU, which frees 1.2 GB (1.83 GB) for the game and
+# costs about 0.85 s a line. Fewer layers saved little more VRAM and were slower still.
+_low_vram = False
+_block_counts = {}
+
+
+def set_low_vram(enabled):
+    global _low_vram
+    _low_vram = bool(enabled)
+
+
+def low_vram():
+    return _low_vram
+
+
 class LocalClient:
     def __init__(self):
         self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
 
+    def _block_count(self, model):
+        if model not in _block_counts:
+            try:
+                info = self._send('/api/show', {'model': model}, 10).get('model_info') or {}
+                count = info.get(f"{info.get('general.architecture')}.block_count")
+                _block_counts[model] = count if isinstance(count, int) and count > 0 else None
+            except (RuntimeError, AttributeError):
+                return None  # ask again next time; Ollama may not be up yet
+        return _block_counts[model]
+
+    def _gpu_options(self, path, data):
+        """Every model request must carry the same GPU options, or Ollama reloads the model between requests."""
+        if not (_low_vram and path in ('/api/chat', '/api/generate') and isinstance(data, dict) and data.get('model')):
+            return data
+        layers = self._block_count(data['model'])
+        if not layers:
+            return data
+        return {**data, 'options': {**(data.get('options') or {}), 'num_gpu': layers}}
+
     def _request(self,path,data=None,timeout=120):
+        return self._send(path, self._gpu_options(path, data), timeout)
+
+    def _send(self,path,data=None,timeout=120):
         req=urllib.request.Request(BASE+path, data=None if data is None else json.dumps(data).encode(), headers={'Content-Type':'application/json'})
         try:
             with self.opener.open(req, timeout=timeout) as response:
@@ -394,12 +457,28 @@ class LocalClient:
     def translate(self, **kwargs):
         return self.translate_result(**kwargs).translation
 
-    def load(self, model, keep_alive='10m'):
-        """Load the model now and keep it ready, so live captions do not wait for a cold start."""
+    def unload(self, model):
+        """Take the model out of memory. Needed after turning VRAM saving off: a request without a GPU split is
+        served by the model already loaded with one (measured), so the next load would keep the CPU reader."""
+        if model not in MODELS:
+            raise ValueError('เลือกโมเดลในเครื่องที่รองรับ')
+        self._request('/api/generate', {'model': model, 'keep_alive': 0}, timeout=60)
+
+    def load(self, model, keep_alive='10m', *, warm_up=False):
+        """Load the model now and keep it ready, so live captions do not wait for a cold start.
+
+        warm_up: also read one tiny picture. Loading alone does not run the GPU code, and after a graphics driver
+        update the first real request waits while CUDA rebuilds it (measured: 70 s on an RTX 4070 Laptop GPU,
+        1.7 s once rebuilt). Paying that here keeps the first subtitle from looking stuck."""
         if model not in MODELS:
             raise ValueError('เลือกโมเดลในเครื่องที่รองรับ')
         try:
             self._request('/api/generate', {'model': model, 'keep_alive': keep_alive}, timeout=180)
+            if warm_up:
+                # Twice: the repeat reuses the cached prompt and runs the short-batch GPU code, which also had to be
+                # rebuilt after a driver update (measured: 12.6 s for its first 5 tokens, then 0.1 s).
+                for _ in range(2):
+                    self._request('/api/chat', warm_up_request(model, keep_alive), timeout=WARM_UP_TIMEOUT)
         except RuntimeError as error:
             if 'HTTP 404' in str(error):
                 raise RuntimeError(f'Ollama ไม่พบโมเดล {model} (could not find) ตรวจด้วยคำสั่ง ollama list') from error

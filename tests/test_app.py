@@ -354,7 +354,7 @@ class TestWindow(unittest.TestCase):
             window.check_local_models(startup=True)
             self.wait_until(lambda: window.model_check is None and window.model_warm is None)
         ensure.assert_called_once()
-        load.assert_called_once_with('gemma4:e2b', keep_alive='10m')
+        load.assert_called_once_with('gemma4:e2b', keep_alive='10m', warm_up=True)
         self.assertEqual(window.model_state.text(), 'พร้อมใช้')
         self.assertIn('โหลดพร้อมแล้ว', window.status.text())
 
@@ -397,6 +397,23 @@ class TestWindow(unittest.TestCase):
         load.assert_not_called()
         self.assertFalse(window.model_check.isRunning() if window.model_check else False)
 
+    def test_closing_while_live_mode_warms_the_model_up_does_not_ask_to_wait(self):
+        # After a graphics driver update the warm-up can take minutes; it must not hold the window open.
+        window = self.window
+        release, waited = threading.Event(), []
+        session = window.live_page.session
+        session.running = True
+        session.warm = lambda first=False: (lambda: release.wait(5))
+        session.keep_warm(first=True)
+        self.assertIsNotNone(window.live_page.warming())
+        self.assertFalse(window.live_page.busy())
+        threading.Timer(0.2, lambda: (waited.append(True), release.set())).start()
+        with patch.object(window.ollama, 'stop'), patch.object(QMessageBox, 'information') as info:
+            self.assertTrue(window.close())
+        info.assert_not_called()
+        self.assertEqual(waited, [True], 'closing waits for the warm-up out of sight')
+        self.assertFalse(window.isVisible())
+
     def test_settings_saves_the_ollama_start_choice(self):
         dialog = SettingsDialog(self.window.journal, self.window.profiles,
                                 {'game': 'aion2', 'model': 'gemma4:e2b', 'ollama_start': '0'}, self.window)
@@ -432,6 +449,42 @@ class TestWindow(unittest.TestCase):
         with patch.object(SettingsDialog, 'exec', turn_off):
             window.open_settings()
         self.assertIsNone(window.live_page.session.trace)
+
+    def test_vram_saving_is_off_by_default_and_reloads_the_model_when_changed(self):
+        from lorelens import core
+        window = self.window
+        self.addCleanup(core.set_low_vram, False)
+        self.assertFalse(core.low_vram())
+        window.model_phase = 'ready'
+
+        def turn_on(dialog):
+            self.assertFalse(dialog.low_vram.isChecked())
+            dialog.low_vram.setChecked(True)
+            dialog.accept()
+            return QDialog.DialogCode.Accepted
+        with patch.object(SettingsDialog, 'exec', turn_on), patch.object(window, 'preload_model') as preload:
+            window.open_settings()
+        self.assertEqual(window.journal.preferences()['low_vram'], '1')
+        self.assertTrue(core.low_vram())
+        preload.assert_called_once_with(window.model.currentText(), reload=True)
+        core.set_low_vram(False)
+        again = Window()
+        self.addCleanup(again.close)
+        self.assertTrue(core.low_vram(), 'kept on restart')
+
+        def unchanged(dialog):
+            dialog.accept()
+            return QDialog.DialogCode.Accepted
+        with patch.object(SettingsDialog, 'exec', unchanged), patch.object(window, 'preload_model') as preload:
+            window.open_settings()
+        preload.assert_not_called()
+        # Turning it off must take the model out first: Ollama keeps serving the one loaded with the CPU reader.
+        order = []
+        with patch.object(LocalClient, 'unload', side_effect=lambda model: order.append('unload')), \
+                patch.object(LocalClient, 'load', side_effect=lambda *a, **k: order.append('load')):
+            window.preload_model('gemma4:e2b', reload=True)
+            self.wait_until(lambda: window.model_warm is None)
+        self.assertEqual(order, ['unload', 'load'])
 
     def test_settings_keeps_only_installed_models_after_check(self):
         dialog = SettingsDialog(self.window.journal, self.window.profiles,

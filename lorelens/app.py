@@ -15,7 +15,7 @@ from PIL import Image
 from .appearance import ScreenshotPreview, apply_theme, card, page_header, set_state
 from .core import (
     DEFAULT_MODEL, Journal, LocalClient, OllamaConnectionError, RecentLines, caption_fingerprint, load_profile, read_screenshot, render_screenshot,
-    same_caption,
+    low_vram, same_caption, set_low_vram,
 )
 from .crop import CropDialog
 from .discovery import find_installed_games, game_name
@@ -387,6 +387,7 @@ class Window(QWidget):
         self.model.currentIndexChanged.connect(lambda: self.live_page.refresh())
         self.reopen_game = preferences.get('reopen_game') == '1'
         self.apply_diagnostics(preferences.get('live_diagnostics') == '1')
+        set_low_vram(preferences.get('low_vram') == '1')
         self.refresh_game_choices(find_installed_games(), preferences.get('game', '') if self.reopen_game else '')
         QShortcut(QKeySequence('Ctrl+O'), self.translator, activated=self.choose.click)
         QShortcut(QKeySequence('Ctrl+Return'), self.translator, activated=self.go.click)
@@ -561,6 +562,12 @@ class Window(QWidget):
             self.reopen_game = dialog.reopen_game.isChecked()
             self.apply_diagnostics(dialog.diagnostics.isChecked())
             self.status.setText('บันทึกการตั้งค่าแล้ว จะใช้ตอนเปิดแอปครั้งถัดไป')
+            if dialog.low_vram.isChecked() != low_vram():
+                set_low_vram(dialog.low_vram.isChecked())
+                model = self.ready_model()
+                if model:
+                    # Load it again now with the new GPU split, instead of on the next subtitle.
+                    self.preload_model(model, reload=True)
         dialog.deleteLater()
 
     def auto_start_enabled(self):
@@ -612,13 +619,22 @@ class Window(QWidget):
                 self.show_model_status(f'{selected} พร้อมแล้ว เปิดไฟล์ภาพหรือวางบทพูดเพื่อเริ่มแปล')
         self.preload_after_check = False
 
-    def preload_model(self, model):
-        """Load the model into memory now, so the first caption does not wait for a cold start."""
+    def preload_model(self, model, reload=False):
+        """Load the model into memory now, so the first caption does not wait for a cold start. reload: take it
+        out first, so a changed GPU split (VRAM saving) applies."""
         if self.model_warm is not None:
             return
         self.set_model_status('loading', 'กำลังโหลดโมเดล…')
-        self.show_model_status(f'กำลังโหลด {model} ให้พร้อม ใช้งานหน้าอื่นได้ระหว่างรอ')
-        self.model_warm = BackgroundTask(lambda: LocalClient().load(model, keep_alive='10m'), self)
+        self.show_model_status(f'กำลังโหลด {model} ให้พร้อม ใช้งานหน้าอื่นได้ระหว่างรอ '
+                               '(ครั้งแรกหลังอัปเดตไดรเวอร์การ์ดจออาจนาน 1–2 นาที)')
+
+        def job():
+            client = LocalClient()
+            if reload:
+                client.unload(model)
+            # warm_up runs the model once, so a driver update's one-time GPU rebuild happens here, not on a subtitle.
+            client.load(model, keep_alive='10m', warm_up=True)
+        self.model_warm = BackgroundTask(job, self)
         self.model_warm.ready.connect(lambda _: self.model_loaded(model))
         self.model_warm.failed.connect(self.model_load_failed)
         self.model_warm.finished.connect(self.finish_preload)
@@ -1092,9 +1108,11 @@ class Window(QWidget):
             event.ignore()
             return
         self.watcher.stop()
+        live_warm = self.live_page.warming()
         self.live_page.shutdown()
-        if self.model_check is not None or self.model_warm is not None:
-            # Starting Ollama or checking models is not the user's work: close now and wait out of sight.
+        if self.model_check is not None or self.model_warm is not None or live_warm is not None:
+            # Starting Ollama, checking models or warming the model up (up to minutes after a graphics driver
+            # update) is not the user's work: close now and wait out of sight.
             self.hide()
         if self.model_check is not None:
             self.preload_after_check = False  # the check's queued result must not start a model load now
@@ -1104,6 +1122,8 @@ class Window(QWidget):
         self.ollama.stop()
         if self.model_warm is not None:
             self.model_warm.wait()
+        if live_warm is not None:
+            live_warm.wait()
         event.accept()
 
 
