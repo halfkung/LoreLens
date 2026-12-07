@@ -176,7 +176,7 @@ class TestWindow(unittest.TestCase):
             def run(dialog):
                 rows = {dialog.games.item(row).data(Qt.ItemDataRole.UserRole): row for row in range(dialog.games.count())}
                 dialog.games.setCurrentRow(rows[name])
-                self.assertEqual(dialog.remove_profile.isEnabled(), name != 'AION 2', 'built-in profiles stay')
+                self.assertTrue(dialog.remove_profile.isEnabled())
                 if remove:
                     dialog.remove_profile.click()
                 return dialog.result()
@@ -199,6 +199,54 @@ class TestWindow(unittest.TestCase):
         again = Window()
         self.addCleanup(again.close)
         self.assertNotIn(ember, again.profiles)
+
+    def test_the_built_in_aion2_profile_can_be_cleared_hidden_and_added_back_by_name(self):
+        journal = self.window.journal
+        journal.library.add_notes('aion2', ['AION note'], '', '2026-12-07')
+        journal.set_glossary('aion2', {'Daeva': 'เดวา'})
+        journal.set_game_executable('aion2', 'aion2.exe')
+        journal.set_live_consent('aion2', 2, '2026-12-07')
+        journal.save_preferences({'manual_game:aion2': '1', 'game': 'aion2', 'reopen_game': '1'})
+        self.scan.return_value = []
+        window = Window()
+        self.addCleanup(window.close)
+        self.assertEqual(window.profile['id'], 'aion2')
+
+        def remove_aion(dialog):
+            rows = {dialog.games.item(row).data(Qt.ItemDataRole.UserRole): row for row in range(dialog.games.count())}
+            dialog.games.setCurrentRow(rows['AION 2'])
+            dialog.remove_profile.click()
+            return dialog.result()
+
+        with patch('lorelens.game_picker.find_installed_games', return_value=[]),              patch.object(GamePicker, 'exec', remove_aion),              patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes) as ask:
+            window.create_game()
+        self.assertIn('เพิ่มด้วยชื่อ', ask.call_args.args[2])
+        self.assertIsNone(window.profile)
+        self.assertEqual(window.game.findData('aion2'), -1, 'hidden from the list')
+        self.assertEqual(journal.library.notes('aion2'), [])
+        self.assertEqual(journal.glossary('aion2', {'Daeva': 'Daeva'}), {'Daeva': 'Daeva'}, 'back to the defaults')
+        self.assertIsNone(journal.live_consent('aion2'))
+        self.assertEqual(window.watcher.games, {})
+        restarted = Window()
+        self.addCleanup(restarted.close)
+        self.assertIsNone(restarted.profile)
+        self.assertEqual(restarted.game.findData('aion2'), -1)
+        with patch('lorelens.game_picker.find_installed_games', return_value=[]),              patch.object(GamePicker, 'exec', lambda dialog: self.assertNotIn(
+                 'AION 2', [dialog.games.item(row).data(Qt.ItemDataRole.UserRole)
+                            for row in range(dialog.games.count())]) or 0):
+            restarted.create_game()
+
+        def add_by_name(dialog):
+            with patch('lorelens.game_picker.QInputDialog.getText', return_value=('AION 2', True)):
+                dialog.add_by_name.click()
+            return dialog.result()
+
+        with patch('lorelens.game_picker.find_installed_games', return_value=[]),              patch.object(GamePicker, 'exec', add_by_name):
+            restarted.create_game()
+        self.assertEqual(restarted.profile['id'], 'aion2')
+        again = Window()
+        self.addCleanup(again.close)
+        self.assertGreater(again.game.findData('aion2'), 0, 'listed again after being added back')
 
     def test_refresh_clears_library_and_manual_profile_can_be_reopened(self):
         ember = self.window.journal.library.add_game('Ember Roads')

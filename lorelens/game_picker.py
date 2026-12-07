@@ -6,7 +6,7 @@ from .discovery import find_installed_games
 
 class GamePicker(QDialog):
     def __init__(self, parent, profile_names=(), *, game_selected=False, removable=()):
-        """removable: names of profiles the user added, which can be deleted here (built-in profiles cannot)."""
+        """removable: names of profiles that can be deleted here (a shipped profile is cleared and hidden instead)."""
         super().__init__(parent)
         self.removable = {name.casefold() for name in removable}
         self.remove_name = ''

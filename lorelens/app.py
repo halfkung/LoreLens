@@ -197,6 +197,9 @@ class Window(QWidget):
         self.builtin_games = {default_profile['id']}
         self.manual_games = {name.removeprefix('manual_game:') for name, value in preferences.items()
                              if name.startswith('manual_game:') and value == '1'}
+        # A shipped profile the user deleted: its data is gone and it is no longer listed until chosen by name.
+        self.hidden_games = {name.removeprefix('hidden_game:') for name, value in preferences.items()
+                             if name.startswith('hidden_game:') and value == '1'}
         side.addWidget(self.game_label)
         self.add_game = QPushButton('เลือกเกม…')
         self.add_game.setObjectName('link')
@@ -665,7 +668,8 @@ class Window(QWidget):
         self.game.addItem(name, identifier)
 
     def always_listed(self, identifier):
-        return identifier in self.builtin_games or identifier in self.manual_games
+        return ((identifier in self.builtin_games and identifier not in self.hidden_games)
+                or identifier in self.manual_games)
 
     def refresh_game_choices(self, installed, selected):
         self.detected_games = {game.name.casefold(): game.launcher for game in installed}
@@ -704,10 +708,10 @@ class Window(QWidget):
     def create_game(self):
         if not self.add_game.isEnabled():
             return
-        removable = [profile['name'] for identifier, profile in self.profiles.items()
-                     if identifier not in self.builtin_games] if self.journal is not None else []
-        picker = GamePicker(self, [profile['name'] for profile in self.profiles.values()],
-                            game_selected=self.profile is not None, removable=removable)
+        names = [profile['name'] for identifier, profile in self.profiles.items()
+                 if identifier not in self.hidden_games]
+        picker = GamePicker(self, names, game_selected=self.profile is not None,
+                            removable=names if self.journal is not None else ())
         accepted = picker.exec() == QDialog.DialogCode.Accepted
         name = game_name(picker.selected_name)
         installed = picker.installed_games
@@ -733,9 +737,12 @@ class Window(QWidget):
                 self.add_game_profile(identifier, name)
             if self.journal is not None and (manual or identifier in self.manual_games):
                 self.journal.save_preferences({f'manual_game:{identifier}': '1' if manual else '0'})
+            if self.journal is not None and identifier in self.hidden_games:
+                self.journal.save_preferences({f'hidden_game:{identifier}': '0'})
         except (ValueError, sqlite3.Error) as error:
             QMessageBox.warning(self, 'เพิ่มเกมไม่สำเร็จ', str(error))
             return
+        self.hidden_games.discard(identifier)
         if manual:
             self.manual_games.add(identifier)
         else:
@@ -747,9 +754,10 @@ class Window(QWidget):
 
     def remove_game_profile(self, name, installed):
         identifier = next((key for key, profile in self.profiles.items()
-                           if profile['name'].casefold() == name.casefold() and key not in self.builtin_games), None)
+                           if profile['name'].casefold() == name.casefold()), None)
         if identifier is None or self.journal is None:
             return
+        builtin = identifier in self.builtin_games
         try:
             notes = len(self.journal.library.notes(identifier))
         except sqlite3.Error as error:
@@ -759,7 +767,9 @@ class Window(QWidget):
             self, 'ลบโปรไฟล์เกม',
             f'ลบโปรไฟล์ {name} ออกจาก LoreLens ใช่ไหม?\n\nจะลบโน้ต {notes} รายการ คำศัพท์เกม แหล่งข้อมูล บริเวณซับ '
             'การยืนยันแปลสด ตำแหน่งซับไทย และโปรแกรมที่ผูกไว้ของเกมนี้ ย้อนกลับไม่ได้ '
-            'ถ้าอยากเก็บไว้ก่อน ให้สำรองข้อมูลในหน้าตั้งค่า\n\nไม่แตะไฟล์ของเกม ถ้าเกมยังติดตั้งอยู่ จะยังเลือกเกมนี้ได้ใหม่',
+            'ถ้าอยากเก็บไว้ก่อน ให้สำรองข้อมูลในหน้าตั้งค่า\n\nไม่แตะไฟล์ของเกม '
+            + (f'{name} มากับ LoreLens จึงจะถูกซ่อนจากรายการ ถ้าจะใช้อีกให้กด “เพิ่มด้วยชื่อ…” แล้วพิมพ์ {name} '
+               'จะได้คำศัพท์ตั้งต้นของแอปกลับมา' if builtin else 'ถ้าเกมยังติดตั้งอยู่ จะยังเลือกเกมนี้ได้ใหม่'),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
@@ -769,10 +779,15 @@ class Window(QWidget):
                 return
         try:
             self.journal.delete_game(identifier)
+            if builtin:
+                self.journal.save_preferences({f'hidden_game:{identifier}': '1'})
         except sqlite3.Error as error:
             QMessageBox.warning(self, 'ลบโปรไฟล์ไม่สำเร็จ', str(error))
             return
-        del self.profiles[identifier]
+        if builtin:
+            self.hidden_games.add(identifier)
+        else:
+            del self.profiles[identifier]
         self.manual_games.discard(identifier)
         self.load_game_executables()
         self.refresh_game_choices(installed, self.game.currentData() or '')
