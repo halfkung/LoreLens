@@ -153,6 +153,19 @@ class TestQuickBarPanel(unittest.TestCase):
             self.panel.set_game_in_front(True)  # saved monitor unplugged: fall back to the primary screen
         self.assertTrue(primary.geometry().contains(self.panel.quick.pos()))
 
+    def test_finished_setup_gives_the_caption_the_whole_width_until_details_open(self):
+        panel = self.panel
+        self.assertEqual(panel.columns.stretch(0), 11, 'setup still needs consent')
+        self.journal.set_live_consent('aion2', 2, '2026-12-07')
+        panel.refresh()
+        self.assertTrue(panel.setup_card.isHidden())
+        self.assertEqual(panel.columns.stretch(0), 0)
+        panel.details_toggle.setChecked(True)
+        self.assertFalse(panel.looks_card.isHidden())
+        self.assertEqual(panel.columns.stretch(0), 11)
+        panel.details_toggle.setChecked(False)
+        self.assertEqual(panel.columns.stretch(0), 0)
+
     def test_bar_buttons_need_consent_and_drive_live_mode(self):
         self.panel.consent_dialog = MagicMock(return_value=MagicMock(**{
             'exec.return_value': QDialog.DialogCode.Rejected}))

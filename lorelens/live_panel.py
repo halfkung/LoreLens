@@ -26,6 +26,10 @@ SIZE_LABELS = {'small': 'เล็ก', 'medium': 'กลาง', 'large': 'ใ�
 # open straight into a cutscene, before there is a chance to pick the area.
 DEFAULT_REGION = (0.12, 0.78, 0.88, 0.95)
 CENTER_REGION = (0.12, 0.35, 0.88, 0.66)
+# With the GPU to itself, gemma4:e2b translated a line in 0.8 s (median, real capture). Two lines in a row above
+# the round 3 target usually mean the game is taking the GPU.
+SLOW_SECONDS = 3.0
+SLOW_HINT = 'แปลช้ากว่าปกติ การ์ดจออาจถูกเกมใช้เต็ม ลองลดกราฟิกหรือจำกัด FPS ของเกม'
 
 
 def policy_links(profile):
@@ -250,14 +254,16 @@ class LivePanel(QWidget):
     state = Signal(str, str)
     executables_changed = Signal()
     settings_requested = Signal()
+    rehearsal_requested = Signal()
     window_dialog = GameWindowDialog
     consent_dialog = LiveConsentDialog
 
-    def __init__(self, journal, model_source, profile_source, parent=None):
+    def __init__(self, journal, model_source, profile_source, parent=None, *, model_status=None):
         super().__init__(parent)
         self.setObjectName('page')
         self.journal = journal
         self.model_source = model_source
+        self.model_status = model_status or (lambda: ('ไม่พบโมเดล Gemma', False))
         self.profile_source = profile_source
         self.game = None
         self.game_name = ''
@@ -274,6 +280,8 @@ class LivePanel(QWidget):
         self.user_paused = False
         self.picking = False
         self.exe_cache = None  # (game id, program) read from the journal
+        self.translations = {}  # lines already translated in this game, reused when read again
+        self.slow_results = 0
         self.session = LiveSession(self.grab, self.make_job, self.warm_job, self,
                                    can_capture=self.capture_allowed)
         self.overlay = CaptionOverlay()
@@ -314,7 +322,9 @@ class LivePanel(QWidget):
         self.start_button.clicked.connect(self.toggle_running)
         top.addWidget(self.start_button, 0, Qt.AlignmentFlag.AlignVCenter)
         hero.addLayout(top)
-        controls = QHBoxLayout()
+        self.play_controls = QWidget()
+        controls = QHBoxLayout(self.play_controls)
+        controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(8)
         self.now = QPushButton('แปลซับตอนนี้')
         self.now.setToolTip('จับบริเวณซับแล้วแปลหนึ่งครั้ง')
@@ -331,7 +341,21 @@ class LivePanel(QWidget):
         self.scene.clicked.connect(self.new_scene)
         controls.addWidget(self.scene)
         controls.addStretch(1)
-        hero.addLayout(controls)
+        hero.addWidget(self.play_controls)
+        options = QHBoxLayout()
+        self.region_summary = QLabel()
+        self.region_summary.setObjectName('hint')
+        self.region_summary.setWordWrap(True)
+        self.region_summary.setTextFormat(Qt.TextFormat.PlainText)
+        options.addWidget(self.region_summary, 1)
+        self.rehearse = QPushButton('ลองซับ')
+        self.rehearse.clicked.connect(self.rehearsal_requested)
+        options.addWidget(self.rehearse)
+        self.details_toggle = QPushButton('ปรับซับและปุ่มลัด')
+        self.details_toggle.setCheckable(True)
+        self.details_toggle.toggled.connect(self.refresh)
+        options.addWidget(self.details_toggle)
+        hero.addLayout(options)
         layout.addWidget(self.hero)
 
         self.columns = columns = QHBoxLayout()
@@ -341,7 +365,7 @@ class LivePanel(QWidget):
         right = QVBoxLayout()
         right.setSpacing(14)
 
-        setup, steps = card('เตรียมครั้งแรก')
+        self.setup_card, steps = card('เตรียมครั้งแรก')
         row, self.region_marker, self.region_label, actions = step_row(1, 'บริเวณซับบนจอ', actions_below=True)
         self.pick = QPushButton('เลือกบนจอ')
         self.pick.setToolTip('ลากกรอบรอบซับบนจอ (ระหว่างเล่นกด Ctrl+Alt+R)')
@@ -374,9 +398,9 @@ class LivePanel(QWidget):
         self.choose_window.clicked.connect(self.choose_game_window)
         actions.addWidget(self.choose_window)
         steps.addLayout(row)
-        left.addWidget(setup)
+        left.addWidget(self.setup_card)
 
-        looks, appearance = card('ซับไทยบนเกม')
+        self.looks_card, appearance = card('ซับไทยบนเกม')
         row = QHBoxLayout()
         self.show_overlay = QCheckBox('แสดงซับไทยลอยบนเกม')
         self.show_overlay.setChecked(True)
@@ -402,7 +426,7 @@ class LivePanel(QWidget):
         row.addWidget(self.reset_position)
         row.addStretch(1)
         appearance.addLayout(row)
-        left.addWidget(looks)
+        left.addWidget(self.looks_card)
         left.addStretch(1)
 
         latest, results = card('ซับล่าสุด')
@@ -422,7 +446,7 @@ class LivePanel(QWidget):
         results.addWidget(self.source)
         right.addWidget(latest, 1)
 
-        keys, key_layout = card('ระหว่างเล่น')
+        self.keys_card, key_layout = card('ระหว่างเล่น')
         row = QHBoxLayout()
         self.quick_enabled = QCheckBox('แถบลัดบนจอเกม')
         self.quick_enabled.setToolTip('แถบเล็กๆ จางๆ ที่ขึ้นเมื่อเกมอยู่หน้าจอ มีปุ่มลากแปล แปลซับ และอัตโนมัติ')
@@ -450,7 +474,7 @@ class LivePanel(QWidget):
         self.key_status.setWordWrap(True)
         self.key_status.setVisible(False)
         key_layout.addWidget(self.key_status)
-        right.addWidget(keys)
+        right.addWidget(self.keys_card)
 
         columns.addLayout(left, 11)
         columns.addLayout(right, 10)
@@ -496,8 +520,10 @@ class LivePanel(QWidget):
         self.stop()
         self.quick.hide()
         self.adjust.setChecked(False)
+        self.details_toggle.setChecked(False)
         self.game, self.game_name, self.profile = game, name, profile or {}
         self.exe_cache = None
+        self.translations = {}
         self.region = None
         self.overlay_settings = {'position': None, 'size': 'medium'}
         if self.journal is not None:
@@ -552,6 +578,16 @@ class LivePanel(QWidget):
         set_state(self.consent_marker, 'ok' if consent else 'off')
         self.revoke.setVisible(consent is not None)
         exe = self.game_executable()
+        details = self.details_toggle.isChecked()
+        self.setup_card.setVisible(not (region and consent and exe) or details)
+        self.looks_card.setVisible(details)
+        self.keys_card.setVisible(details)
+        # Set up and details closed: the left column is empty, so the latest caption uses the whole width.
+        left_shown = not self.setup_card.isHidden() or details
+        self.columns.setStretch(0, 11 if left_shown else 0)
+        self.play_controls.setVisible(running)
+        self.rehearse.setEnabled(bool(self.model_source()))
+        self.region_summary.setText(f'{self.game_name} · {self.region_caption()}')
         self.window_label.setText(f'รู้จักแล้ว · {exe}' if exe else 'ให้แถบลัดขึ้นบนจอเกมเอง')
         self.window_label.setToolTip('แถบลัดจะขึ้นเมื่อเกมนี้อยู่หน้าจอ' if exe else
                                      'เปิดเกมไว้ก่อน แล้วกดเลือกหน้าต่างเกม')
@@ -581,8 +617,11 @@ class LivePanel(QWidget):
             pill, big, hint = 'เปิดอยู่', 'กำลังแปลสด', (f'กด {keys["translate"]} เพื่อแปลซับ หรือ {keys["auto"]} '
                                                          'ให้แปลอัตโนมัติ')
         elif not self.model_source():
-            pill, big, hint = 'ยังไม่พร้อม', 'ยังไม่มีโมเดล', 'เปิด Ollama แล้วตรวจโมเดลในหน้าตั้งค่า'
-            self.start_button.setText('ตรวจโมเดล')
+            big, checking = self.model_status()
+            pill = 'กำลังเตรียม' if checking else 'ยังไม่พร้อม'
+            hint = 'เลือกเกมหรือเตรียมภาพได้ระหว่างรอ' if checking else 'ตรวจ Ollama และโมเดลในหน้าตั้งค่า'
+            self.start_button.setText('รอโมเดล' if checking else 'ตรวจโมเดล')
+            self.start_button.setEnabled(not checking and self.journal is not None)
         elif not consent:
             pill, big, hint = 'ตั้งค่าครั้งแรก', 'เตรียมแปลระหว่างเล่น', 'อ่านนโยบายและยืนยันสำหรับเกมนี้'
         elif not region:
@@ -601,6 +640,15 @@ class LivePanel(QWidget):
         self.big_state.setText(big)
         self.next_hint.setText(hint)
         self.state.emit(f'แปลสด · {pill}' if running else 'แปลสดปิดอยู่', 'live' if running else 'off')
+
+    def region_caption(self):
+        if self.region is None:
+            return 'ยังไม่ได้เลือกกรอบ'
+        if self.region[1] == CENTER_REGION:
+            return 'ข้อความกลางจอ'
+        if self.region[1] == DEFAULT_REGION:
+            return 'ซับกลางล่างจอ'
+        return 'กรอบที่เลือกเอง'
 
     # Region and overlay
     def pick_region(self, from_hotkey=False):
@@ -743,8 +791,9 @@ class LivePanel(QWidget):
             profile = self.profile_source()
         except sqlite3.Error as error:
             raise ValueError(f'อ่านคำศัพท์เกมไม่ได้ · {error}') from error
-        journal = self.journal
-        return lambda: LocalClient().translate_result(model, profile, image=image, journal=journal, recent=recent)
+        journal, reuse = self.journal, self.translations
+        return lambda: LocalClient().translate_result(model, profile, image=image, journal=journal, recent=recent,
+                                                      reuse=reuse)
 
     def warm_job(self):
         model = self.model_source()
@@ -782,7 +831,8 @@ class LivePanel(QWidget):
             self.status.setText('ไม่พบจอที่เลือกไว้ เลือกบริเวณซับใหม่')
             return False
         if not self.model_source():
-            self.status.setText('ยังไม่มีโมเดล Gemma ที่รองรับ ติดตั้งแล้วกดตรวจอีกครั้งในหน้าตั้งค่า')
+            label, _ = self.model_status()
+            self.status.setText(f'{label} · ดูที่ตั้งค่าและตรวจระบบ')
             return False
         if self.consent() is None or not self.game_executable():
             self.status.setText('ยืนยันความเสี่ยงและเลือกหน้าต่างเกมในหน้าแปลสด')
@@ -856,6 +906,9 @@ class LivePanel(QWidget):
                 messages.append('อ่านบางส่วนไม่ชัด')
             if result.missing_terms:
                 messages.append(f'ตรวจคำเฉพาะ {", ".join(result.missing_terms)}')
+            self.slow_results = self.slow_results + 1 if seconds >= SLOW_SECONDS else 0
+            if self.slow_results >= 2:
+                messages.append(SLOW_HINT)
             self.status.setText(' · '.join(messages))
 
     # Hotkeys

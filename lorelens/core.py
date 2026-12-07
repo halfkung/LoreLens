@@ -19,6 +19,7 @@ MODELS = ('gemma3:4b', 'gemma3:12b', 'gemma4:e2b', 'gemma4:e4b')
 # kept every glossary spelling and answered faster once loaded. Used when no model was chosen yet.
 DEFAULT_MODEL = 'gemma4:e2b'
 NUM_CTX = 4096
+REUSE_LIMIT = 64  # translations kept for lines live mode reads again
 NUM_PREDICT = 1024
 EXCERPT_BYTES = 5000
 RECENT_LINES = 3
@@ -140,6 +141,47 @@ def same_caption(first, second, *, pixel_delta=64, changed_pixels=2):
 
 def prepare_image(path):
     return render_screenshot(read_screenshot(path))
+
+
+def one_edit_apart(first, second):
+    """True when one letter was added, dropped or replaced (case-insensitive)."""
+    first, second = first.casefold(), second.casefold()
+    if first == second or abs(len(first) - len(second)) > 1:
+        return False
+    if len(first) > len(second):
+        first, second = second, first
+    for index, (a, b) in enumerate(zip(first, second)):
+        if a != b:
+            skip = 0 if len(first) == len(second) else 1
+            return first[index + (1 - skip):] == second[index + 1:]
+    return True
+
+
+def snap_to_glossary(text, glossary):
+    """Spell a name the vision model misread by one letter the way the glossary does.
+
+    The model read the AION 2 name Luteros as "Lutheros" in 20 of 24 synthetic subtitles, and the translation
+    then turned it into a Thai name instead of keeping the glossary spelling. Only names the glossary keeps as
+    they are (target equal to the term), one word of at least 5 letters, are snapped, and only from a
+    capitalized word that is not a glossary term itself. Words that add to or cut a name (Daevas, Asmodian) are
+    left alone, as is a word close to more than one name.
+    """
+    names = [term for term, target in glossary.items()
+             if term == target.strip() and re.fullmatch(r'[A-Z][A-Za-z]{4,}', term)]
+    if not names:
+        return text
+    known = {term.casefold() for term in glossary}
+
+    def snap(match):
+        word = match.group()
+        if word.casefold() in known:
+            return word
+        close = [name for name in names if one_edit_apart(word, name)
+                 and not word.casefold().startswith(name.casefold())
+                 and not name.casefold().startswith(word.casefold())]
+        return close[0] if len(close) == 1 else word
+
+    return re.sub(r'(?<![\w-])[A-Z][A-Za-z]{4,}(?![\w-])', snap, text)
 
 
 def protect_glossary(text, glossary):
@@ -304,6 +346,10 @@ def looks_untranslated(text):
             and text.rstrip("”\"'").endswith(('.', '!', '?')))
 
 
+class OllamaConnectionError(RuntimeError):
+    """The local service could not be reached or the connection dropped."""
+
+
 class LocalClient:
     def __init__(self):
         self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
@@ -321,9 +367,9 @@ class LocalClient:
         except (TimeoutError, urllib.error.URLError) as error:
             if isinstance(error, TimeoutError) or isinstance(error.reason, TimeoutError):
                 raise RuntimeError('Ollama ตอบช้าเกินกำหนด (timed out) ลองข้อความหรือภาพที่เล็กลง') from error
-            raise RuntimeError('เชื่อมต่อ Ollama ไม่ได้ (Cannot connect) เปิด Ollama ในเครื่องแล้วลองอีกครั้ง') from error
+            raise OllamaConnectionError('เชื่อมต่อ Ollama ไม่ได้ (Cannot connect) เปิด Ollama ในเครื่องแล้วลองอีกครั้ง') from error
         except (OSError, http.client.HTTPException) as error:
-            raise RuntimeError('การเชื่อมต่อกับ Ollama หลุด ตรวจว่า Ollama ยังเปิดอยู่') from error
+            raise OllamaConnectionError('การเชื่อมต่อกับ Ollama หลุด ตรวจว่า Ollama ยังเปิดอยู่') from error
         except ValueError as error:
             raise RuntimeError('Ollama ตอบกลับข้อมูลผิดรูปแบบ (malformed JSON) ตรวจ log ของ Ollama') from error
 
@@ -410,7 +456,10 @@ class LocalClient:
             request['think'] = False
         return request
 
-    def translate_result(self, model, profile, text='', image=None, *, journal=None, recent=()):
+    def translate_result(self, model, profile, text='', image=None, *, journal=None, recent=(), reuse=None):
+        """reuse: an optional dict kept by the caller. When an image reads as a line already translated with the
+        same model and glossary, that translation is returned without a second model request (live mode reads
+        the same subtitle again when the scenery behind it moves)."""
         source = text.strip()
         protected, replacements = protect_glossary(source, profile['glossary'])
         request = payload(model, profile, text=protected, image=image, has_glossary_terms=bool(replacements))
@@ -420,6 +469,7 @@ class LocalClient:
         status = 'ok'
         if image:
             transcript, status = self._transcribe(request, image)
+            transcript = snap_to_glossary(transcript, profile['glossary'])
             if transcript:
                 source = f'{transcript}\n\n{source}' if source else transcript
             if status == 'no_text' and not source:
@@ -428,6 +478,10 @@ class LocalClient:
                 return TranslationResult(source, UNCLEAR, 'unclear')
             if status == 'no_text':
                 status = 'ok'
+            if reuse is not None:
+                reuse_key = (model, ' '.join(source.split()).casefold(), _json(profile['glossary']))
+                if reuse_key in reuse:
+                    return reuse[reuse_key]
             protected, replacements = protect_glossary(source, profile['glossary'])
 
         reference = journal.library.relevant(game, source) if journal is not None else ()
@@ -448,7 +502,12 @@ class LocalClient:
         missing_terms = tuple(term for marker, (term, _) in replacements.items()
                               if translated.count(marker) != protected.count(marker))
         translated = re.sub(r'\[NAME_\d+\]', lambda match: replacements.get(match.group(), ('', match.group()))[1], translated)
-        return TranslationResult(source, translated, status, missing_terms)
+        result = TranslationResult(source, translated, status, missing_terms)
+        if reuse is not None and image and status == 'ok':
+            reuse[reuse_key] = result
+            while len(reuse) > REUSE_LIMIT:
+                reuse.pop(next(iter(reuse)))
+        return result
 
     def _transcribe(self, request, image):
         if image.startswith(b'\x89PNG\r\n\x1a\n'):

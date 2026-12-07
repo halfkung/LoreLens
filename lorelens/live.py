@@ -21,6 +21,12 @@ TEXT_LEVEL = 180
 EDGE_LEVEL = 100
 CHANGE_RATIO = 0.010
 MIN_PIXELS = 12
+# Bright, moving scenery leaks into the mask: over blurred blocks up to 230 bright, the same line differed by up
+# to 0.49 of its mask, while the next line always differed by at least 1.27 (30 synthetic AION-style lines,
+# 1459x184). A change this large is a different subtitle for certain: it is translated without waiting out the
+# back-off for repeated reads, and the old Thai caption is taken down at once instead of staying over new text.
+CLEAR_CHANGE = 0.8
+TYPING_REACH = 8  # device pixels; see caption_growing
 
 
 def screen_named(name):
@@ -84,20 +90,41 @@ def caption_changed(first, second):
     return difference >= MIN_PIXELS and difference / largest > CHANGE_RATIO
 
 
-def caption_growing(earlier, later):
-    """True while text is still being typed out.
+def change_ratio(first, second):
+    """Differing text-like pixels as a share of the larger mask (0 = same, above 1 = mostly different)."""
+    largest = max(mask_pixels(first), mask_pixels(second))
+    if largest < MIN_PIXELS:
+        return 0.0
+    return ImageChops.difference(first, second).histogram()[255] / largest
 
-    Left-aligned text keeps its earlier letters and adds more. Centred text shifts as it grows, so a clear rise
-    in the amount of text counts too.
+
+def clearly_new(first, second):
+    """True when the subtitle is certainly another one, not the same line over moving scenery."""
+    if first is None or second is None or first.size != second.size:
+        return caption_changed(first, second)
+    return change_ratio(first, second) >= CLEAR_CHANGE
+
+
+def caption_growing(earlier, later):
+    """True while text is still being typed out: the text reaches further left, right, up or down than before.
+
+    Counting gained pixels alone mistook bright scenery sliding behind the same line for typing (up to 242 of
+    270 looks on one synthetic background), which held the translation back for seconds. Typing stretches the
+    edge of the text by a letter or a new row; over the same backgrounds the edge never moved by TYPING_REACH,
+    while two more letters stretched it in 91 of 94 cases (left-aligned and centred, 30 px text).
     """
     if earlier is None or later is None or earlier.size != later.size:
         return False
-    gained = ImageChops.subtract(later, earlier).histogram()[255]
-    lost = ImageChops.subtract(earlier, later).histogram()[255]
-    before, after = mask_pixels(earlier), mask_pixels(later)
-    if gained >= MIN_PIXELS and lost <= max(MIN_PIXELS, before * 0.02):
+    if ImageChops.subtract(later, earlier).histogram()[255] < MIN_PIXELS:
+        return False
+    before, after = earlier.getbbox(), later.getbbox()
+    if after is None:
+        return False
+    if before is None:
         return True
-    return after - before >= max(MIN_PIXELS, before * 0.05)
+    reach = TYPING_REACH
+    return (after[0] <= before[0] - reach or after[1] <= before[1] - reach
+            or after[2] >= before[2] + reach or after[3] >= before[3] + reach)
 
 
 def looks_black(image):
@@ -122,12 +149,16 @@ class LiveSession(QObject):
     auto_changed = Signal(bool)
     running_changed = Signal(bool)
     paused_changed = Signal(bool)
+    connection_failed = Signal(str)
 
-    tick_ms = 400
+    # Measured end to end against a moving test scene with local gemma4:e2b (docs/STATUS.md): a 250 ms look
+    # finds a new line sooner, and capping the back-off keeps a changed word from waiting long.
+    tick_ms = 250
     max_wait_ms = 1200
     typing_wait_ms = 4000
+    settle_ms = 100  # second look soon after a change, instead of a full tick later
     min_gap_ms = 800
-    max_gap_ms = 4000
+    max_gap_ms = 2000
     warm_ms = 90_000
     error_limit = 3
     dark_ticks_hint = 10
@@ -161,6 +192,7 @@ class LiveSession(QObject):
         self.last_result = None
         self.last_fingerprint = None
         self.shown_source = None
+        self.dropped = False
         self.errors = 0
         self.dark_ticks = 0
 
@@ -247,6 +279,7 @@ class LiveSession(QObject):
         self.warmer = BackgroundTask(job, self)
         generation = self.generation
         self.warmer.failed.connect(lambda message: self.warm_failed(message, generation))
+        self.warmer.connection_failed.connect(lambda message: self.report_connection_failure(message, generation))
         self.warmer.finished.connect(self.warm_finished)
         self.warmer.start()
 
@@ -284,6 +317,7 @@ class LiveSession(QObject):
             self.pending = None
         self.reference = mask
         self.candidate = None
+        self.dropped = False
         if self.last_result is not None and same_caption(fingerprint, self.last_fingerprint):
             self.shown.emit(self.last_result, 0.0, True)
             self.status.emit('ซับเดิม ใช้คำแปลเดิมโดยไม่ต้องรอโมเดล')
@@ -313,13 +347,19 @@ class LiveSession(QObject):
             self.candidate = None
             return
         now = time.monotonic()
+        new_line = clearly_new(self.reference, mask)
+        if new_line and not self.dropped:
+            # Checked on every look: scenery may have started the wait before the new line appeared.
+            self.drop_old_caption()
         if self.candidate is None:
-            # Wait for the next look so text that is still typing out or fading is read once it settles.
+            # Look again shortly so text that is still typing out or fading is read once it settles.
             self.candidate = mask
             self.change_since = now
+            QTimer.singleShot(self.settle_ms, self.tick)
             return
-        settled = not caption_changed(self.candidate, mask)
-        growing = not settled and caption_growing(self.candidate, mask)
+        # Scenery moving behind the same text is settled; text still typing out or fading in is not.
+        growing = caption_growing(self.candidate, mask)
+        settled = not growing and not clearly_new(self.candidate, mask)
         self.candidate = mask
         waited = (now - self.change_since) * 1000
         # A moving background never settles, so give up waiting after a short time, but let text that is
@@ -337,16 +377,29 @@ class LiveSession(QObject):
             self.shown_source = None
             self.cleared.emit()
             return
-        if self.worker is None and (now - self.last_request) * 1000 < self.gap_ms:
+        if self.worker is None and not new_line and (now - self.last_request) * 1000 < self.gap_ms:
             return
         self.reference = mask
         self.candidate = None
-        self.generation += 1
+        self.dropped = False
         if self.worker is not None:
+            # Keep the translation in flight: unless the line clearly changed (drop_old_caption has discarded it
+            # then), it is for the text still on screen, and scenery moving behind it used to throw away result
+            # after result. The latest look is read once it returns; the same line read again is not shown twice.
             self.pending = image
             return
+        self.generation += 1
         data = render_screenshot(image)
         self.submit(data, caption_fingerprint(data))
+
+    def drop_old_caption(self):
+        """A different subtitle is on screen: the Thai caption and any translation in flight belong to the old one."""
+        self.generation += 1
+        self.pending = None
+        self.shown_source = None
+        self.gap_ms = self.min_gap_ms
+        self.dropped = True
+        self.cleared.emit()
 
     def submit(self, data, fingerprint):
         try:
@@ -360,6 +413,7 @@ class LiveSession(QObject):
         self.worker = BackgroundTask(job, self)
         self.worker.ready.connect(lambda result: self.finish(result, started, fingerprint, generation))
         self.worker.failed.connect(lambda message: self.fail(message, generation))
+        self.worker.connection_failed.connect(lambda message: self.report_connection_failure(message, generation))
         self.worker.finished.connect(self.worker_finished)
         self.busy.emit(True)
         self.worker.start()
@@ -385,11 +439,19 @@ class LiveSession(QObject):
             return
         self.gap_ms = self.min_gap_ms
         self.shown_source = source
-        self.recent.add(result)
+        last = self.recent.snapshot()[-1:]
+        if not last or normalized(last[0]['source']) != source:  # shown again after a flash: not a new line
+            self.recent.add(result)
         self.shown.emit(result, seconds, False)
 
+    def report_connection_failure(self, message, generation):
+        if generation == self.generation:
+            self.connection_failed.emit(message)
+
     def fail(self, message, generation):
-        if generation != self.generation:
+        # A failure counts even when its line has already gone: Ollama failing is not about the line, and
+        # auto mode must stop after repeated failures even when subtitles change faster than requests fail.
+        if not self.running:
             return
         self.errors += 1
         self.status.emit(f'แปลไม่สำเร็จ · {message}')
@@ -405,5 +467,6 @@ class LiveSession(QObject):
         if self.running and not self.paused and self.can_capture() and image is not None and self.candidate is None:
             self.reference = caption_mask(image)
             self.candidate = None
+            self.dropped = False
             data = render_screenshot(image)
             self.submit(data, caption_fingerprint(data))

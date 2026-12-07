@@ -71,6 +71,20 @@ class TestCaptionChange(unittest.TestCase):
         self.assertFalse(caption_growing(caption_mask(scene(LINE)), caption_mask(scene('Then we march for Pandaemonium.'))))
         self.assertFalse(caption_growing(None, caption_mask(scene(LINE))))
 
+    def test_bright_scenery_sliding_behind_the_same_line_is_not_typing(self):
+        font = ImageFont.truetype('segoeui.ttf', 30)
+
+        def frame(left):
+            image = Image.new('RGB', (WIDTH, HEIGHT), (40, 50, 60))
+            ImageDraw.Draw(image).rectangle((left, 10, left + 260, HEIGHT - 10), fill=(235, 235, 235))
+            image = image.filter(ImageFilter.GaussianBlur(6))
+            ImageDraw.Draw(image).text((40, HEIGHT // 2), LINE, fill='white', font=font, anchor='lm',
+                                       stroke_width=2, stroke_fill='black')
+            return caption_mask(image)
+        for left in (-200, 200, 440, 700):
+            with self.subTest(left=left):
+                self.assertFalse(caption_growing(frame(left), frame(left + 60)))
+
     def test_empty_areas_and_missing_masks(self):
         self.assertFalse(caption_changed(caption_mask(scene('')), caption_mask(scene(''))))
         self.assertTrue(caption_changed(None, caption_mask(scene(LINE))))
@@ -149,7 +163,7 @@ class TestLiveSession(unittest.TestCase):
 
     def test_auto_waits_for_settled_text_then_translates_each_new_line(self):
         typing = scene(LINE[:20])
-        frames = [scene('')] * 3 + [typing, scene(LINE), scene(LINE), scene(LINE)] + \
+        frames = [scene('')] * 3 + [typing] + [scene(LINE)] * 12 + \
                  [scene('Then we march for Pandaemonium.')] * 4 + [scene('')] * 4
         results = [TranslationResult(LINE, 'บรรทัดแรก'), TranslationResult('Then we march.', 'บรรทัดสอง')]
         session, screen = self.make(frames, results)
@@ -163,7 +177,8 @@ class TestLiveSession(unittest.TestCase):
         self.assertTrue(self.cleared, 'the caption hides when the subtitle disappears')
 
     def test_same_line_over_a_moving_background_does_not_flicker_or_repeat_context(self):
-        frames = [scene(LINE, kind='bright') for _ in range(2)] + [scene('Other line here now.')] * 3
+        # The scenery changes the text-like pixels a little, so the area is read again; the model finds the same line.
+        frames = [scene(LINE, kind='bright') for _ in range(2)] + [scene(LINE.replace('dawn', 'dawm'))] * 3
         results = [TranslationResult(LINE, 'บรรทัดแรก'), TranslationResult(f' {LINE} ', 'บรรทัดแรก อีกแบบ')]
         session, screen = self.make(frames, results)
         session.start()
@@ -174,6 +189,50 @@ class TestLiveSession(unittest.TestCase):
         self.assertEqual([text for text, _ in self.shown], ['บรรทัดแรก'])
         self.assertEqual(len(session.recent), 1)
         self.assertGreater(session.gap_ms, session.min_gap_ms)
+
+    def test_a_clearly_new_line_takes_the_old_caption_down_at_once(self):
+        release = threading.Event()
+        second = 'Then we march for Pandaemonium.'
+        frames = [scene(LINE)] * 2 + [scene(second)] * 30
+        results = [TranslationResult(LINE, 'บรรทัดแรก'), TranslationResult(second, 'บรรทัดสอง')]
+        session, screen = self.make(frames, results, delay=release)
+        session.min_gap_ms = 5000  # a new line does not wait for the back-off
+        session.start()
+        session.translate_now()
+        self.wait_for(lambda: len(self.calls) == 1)
+        session.set_auto(True)
+        self.wait_for(lambda: bool(self.cleared))  # old caption down before the new line is translated
+        release.set()
+        self.wait_for(lambda: len(self.calls) == 2 and session.worker is None and self.shown)
+        self.assertEqual([text for text, _ in self.shown], ['บรรทัดสอง'], 'the late first line is never shown')
+        self.assertEqual([line['source'] for line in session.recent.snapshot()], [second])
+
+    def test_a_small_change_while_translating_keeps_the_translation_in_flight(self):
+        release = threading.Event()
+        frames = [scene(LINE)] + [scene(LINE.replace('dawn', 'dawm'))] * 30
+        results = [TranslationResult(LINE, 'บรรทัดแรก'), TranslationResult(f' {LINE} ', 'อ่านซ้ำ')]
+        session, screen = self.make(frames, results, delay=release)
+        session.start()
+        session.translate_now()
+        self.wait_for(lambda: len(self.calls) == 1)
+        session.set_auto(True)
+        self.wait_for(lambda: session.pending is not None)  # scenery or a letter changed: read again afterwards
+        release.set()
+        self.wait_for(lambda: len(self.calls) == 2 and session.worker is None)
+        self.assertEqual([text for text, _ in self.shown], ['บรรทัดแรก'], 'the first result is shown, once')
+        self.assertEqual(self.cleared, [])
+        self.assertEqual(len(session.recent), 1)
+
+    def test_the_same_line_after_a_scene_flash_is_shown_again_without_repeating_context(self):
+        session, _ = self.make([scene(LINE)], [TranslationResult(LINE, 'บรรทัดแรก'), TranslationResult(LINE, 'บรรทัดแรก')])
+        session.start()
+        session.translate_now()
+        self.wait_for(lambda: session.worker is None and self.shown)
+        session.drop_old_caption()  # e.g. a white flash looked like a new subtitle
+        session.last_result = None
+        session.translate_now()
+        self.wait_for(lambda: session.worker is None and len(self.shown) == 2)
+        self.assertEqual(len(session.recent), 1)
 
     def test_only_the_latest_frame_waits_while_the_model_is_busy(self):
         release = threading.Event()
@@ -459,6 +518,17 @@ class TestLivePanel(unittest.TestCase):
         self.panel.model_source = lambda: ''
         with self.assertRaises(ValueError):
             self.panel.make_job(b'png', ())
+
+    def test_two_slow_translations_in_a_row_suggest_freeing_the_gpu(self):
+        from lorelens.live_panel import SLOW_HINT
+        line = TranslationResult('Hold.', 'ยึดไว้')
+        self.panel.show_result(line, 4.2, False)
+        self.assertNotIn(SLOW_HINT, self.panel.status.text(), 'one slow line can be a hiccup')
+        self.panel.show_result(line, 0.5, True)  # reused lines take no model time and do not count
+        self.panel.show_result(line, 3.5, False)
+        self.assertIn(SLOW_HINT, self.panel.status.text())
+        self.panel.show_result(line, 0.8, False)
+        self.assertNotIn(SLOW_HINT, self.panel.status.text())
 
     def test_notice_links_are_limited_to_web_addresses(self):
         from lorelens.live_panel import notice_html, policy_links

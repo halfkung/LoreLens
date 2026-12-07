@@ -14,7 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QMessageBox, QTableWidgetItem
 
 from lorelens.app import GlossaryDialog, Window
-from lorelens.core import LocalClient, NO_TEXT, TranslationResult
+from lorelens.core import LocalClient, NO_TEXT, OllamaConnectionError, TranslationResult
 from lorelens.crop import CropDialog
 from lorelens.discovery import InstalledGame
 from lorelens.game_picker import GamePicker
@@ -35,6 +35,7 @@ class TestWindow(unittest.TestCase):
         self.window = Window()
         self.addCleanup(self.window.close)
         self.window.game.setCurrentIndex(self.window.game.findData('aion2'))
+        self.window.show_installed_models(['gemma4:e2b'])
         self.window.show()
 
     def test_no_startup_game_shows_empty_workspace(self):
@@ -49,20 +50,21 @@ class TestWindow(unittest.TestCase):
     def test_missing_startup_game_clears_selection_and_retains_saved_notes(self):
         journal = self.window.journal
         ember = journal.library.add_game('Ember Roads')
-        journal.save_preferences({'game': ember})
+        journal.save_preferences({'game': ember, 'reopen_game': '1'})
         journal.library.add_notes(ember, ['Ember note'], '', '2026-12-07')
         self.scan.return_value = []
         window = Window()
         self.addCleanup(window.close)
         self.assertIsNone(window.profile)
         self.assertEqual(window.game.findData(ember), -1)
+        self.assertIn('ไม่พบเกมที่เลือกไว้', window.empty_hint.text())
         self.assertEqual(window.library_page.sources.count(), 0)
         self.assertEqual(window.library_page.table.rowCount(), 0)
         self.assertEqual(len(journal.library.notes(ember)), 1)
 
     def test_built_in_aion2_stays_listed_when_no_launcher_finds_it(self):
         # AION 2 can come from NC's own launcher, which the Steam/Epic scan does not see. It stays listed, but its
-        # library opens only once the user picks it; after that it is remembered like a game added by name.
+        # library opens when explicitly chosen. Without the reopen setting nothing is selected on restart.
         self.window.journal.save_preferences({'game': 'aion2'})
         self.scan.return_value = []
         window = Window()
@@ -70,7 +72,6 @@ class TestWindow(unittest.TestCase):
         index = window.game.findData('aion2')
         self.assertGreater(index, 0)
         self.assertIsNone(window.profile, 'listed is not opened')
-        self.assertIn('AION 2', window.empty_hint.text())
         window.game.setCurrentIndex(index)
         window.game.activated.emit(index)
         self.assertEqual(window.profile['id'], 'aion2')
@@ -79,7 +80,85 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(window.profile['id'], 'aion2', 'a picked game is not reset while the app is used')
         again = Window()
         self.addCleanup(again.close)
-        self.assertEqual(again.profile['id'], 'aion2')
+        self.assertIsNone(again.profile)
+        self.assertIn('โปรไฟล์', again.game.itemText(again.game.findData('aion2')))
+
+    def test_the_last_game_reopens_only_when_the_user_turns_it_on(self):
+        journal = self.window.journal
+        self.assertEqual(journal.preferences().get('game'), None, 'off by default: choosing a game is not saved')
+        dialog = SettingsDialog(journal, self.window.profiles, {'game': 'aion2', 'model': 'gemma4:e2b'}, self.window)
+        self.assertFalse(dialog.reopen_game.isChecked())
+        self.assertIn('AION 2', dialog.reopen_game.text())
+        dialog.reopen_game.setChecked(True)
+        dialog.accept()
+        dialog.deleteLater()
+        self.assertEqual((journal.preferences()['game'], journal.preferences()['reopen_game']), ('aion2', '1'))
+        ember = journal.library.add_game('Ember Roads')
+        self.scan.return_value = [InstalledGame('Ember Roads', 'Epic')]
+        window = Window()
+        self.addCleanup(window.close)
+        self.assertEqual(window.profile['id'], 'aion2')
+        window.game.setCurrentIndex(window.game.findData(ember))
+        self.assertEqual(journal.preferences()['game'], ember, 'the game used last is remembered')
+        self.scan.return_value = []
+        aion_only = Window()
+        self.addCleanup(aion_only.close)
+        self.assertIsNone(aion_only.profile, 'a game no longer listed is not opened')
+        aion_only.game.setCurrentIndex(aion_only.game.findData('aion2'))
+        again = Window()
+        self.addCleanup(again.close)
+        self.assertEqual(again.profile['id'], 'aion2', 'AION 2 is always listed, so it reopens when chosen last')
+        dialog = SettingsDialog(journal, again.profiles, {'game': 'aion2', 'model': 'gemma4:e2b',
+                                                          'reopen_game': '1'}, again)
+        self.assertTrue(dialog.reopen_game.isChecked())
+        dialog.reopen_game.setChecked(False)
+        dialog.accept()
+        dialog.deleteLater()
+        self.assertEqual(journal.preferences()['game'], '')
+        fresh = Window()
+        self.addCleanup(fresh.close)
+        self.assertIsNone(fresh.profile)
+
+    def test_a_new_user_reaches_a_sample_caption_without_the_game_or_saved_frames(self):
+        window = Window()
+        self.addCleanup(window.close)
+        window.show_installed_models(['gemma4:e2b'])
+        window.show()
+        window.game.setCurrentIndex(window.game.findData('aion2'))  # picked in “เลือกเกม…”
+        window.show_page(0)
+        self.assertTrue(window.live_page.rehearse.isVisible() and window.live_page.rehearse.isEnabled(),
+                        'the sample is one click away, without opening the details')
+        with patch.object(LocalClient, 'translate_result',
+                          return_value=TranslationResult('The journey begins.', 'การเดินทางเริ่มต้นขึ้น')):
+            window.live_page.rehearse.click()
+            dialog = window.rehearsal_dialog
+            self.assertIsNotNone(dialog)
+            self.assertEqual(len(dialog.frames), 4, 'built-in sample subtitles, no saved screenshots needed')
+            deadline = time.monotonic() + 5
+            while dialog.caption.text() != 'การเดินทางเริ่มต้นขึ้น' and time.monotonic() < deadline:
+                QTest.qWait(10)
+            self.assertEqual(dialog.caption.text(), 'การเดินทางเริ่มต้นขึ้น')
+            dialog.reject()
+            QTest.qWait(20)
+
+    def test_tab_follows_the_sidebar_then_the_page_and_every_stop_has_a_name(self):
+        window = self.window
+        for page in range(3):
+            window.show_page(page)
+            self.app.processEvents()
+            stops, widget = [], window.add_game
+            for _ in range(500):
+                if (widget.isVisible() and widget.isEnabled()
+                        and widget.focusPolicy() & Qt.FocusPolicy.TabFocus):
+                    stops.append(widget)
+                widget = widget.nextInFocusChain()
+                if widget is window.add_game:
+                    break
+            with self.subTest(page=page):
+                self.assertEqual(stops[:6], [window.add_game, *window.nav_buttons, window.model, window.settings])
+                for stop in stops:
+                    text = stop.text() if hasattr(stop, 'text') and callable(stop.text) else ''
+                    self.assertTrue(text or stop.accessibleName() or stop.objectName(), type(stop).__name__)
 
     def test_refresh_clears_library_and_manual_profile_can_be_reopened(self):
         ember = self.window.journal.library.add_game('Ember Roads')
@@ -101,8 +180,12 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(window.library_page.excerpt.toPlainText(), '')
 
         def select_manually(dialog):
-            dialog.selected_name = 'Ember Roads'
-            return QDialog.DialogCode.Accepted
+            row = next(row for row in range(dialog.games.count())
+                       if dialog.games.item(row).data(Qt.ItemDataRole.UserRole) == 'Ember Roads')
+            self.assertIn('โปรไฟล์', dialog.games.item(row).text())
+            dialog.games.setCurrentRow(row)
+            dialog.use_game.click()
+            return dialog.result()
 
         with patch('lorelens.game_picker.find_installed_games', return_value=[]), patch.object(GamePicker, 'exec', select_manually):
             window.create_game()
@@ -129,6 +212,47 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(self.window.model.currentText(), 'gemma4:e2b')
         self.assertEqual(self.window.model.count(), 1)
         self.assertTrue(self.window.go.isEnabled())
+
+    def test_model_availability_reaches_live_and_translation_controls(self):
+        window = self.window
+        panel = window.live_page
+        window.set_model_status('checking', 'กำลังตรวจ Ollama…')
+        self.assertFalse(window.go.isEnabled())
+        self.assertFalse(panel.start_button.isEnabled())
+        self.assertEqual(panel.big_state.text(), window.model_state.text())
+        window.show_installed_models([])
+        self.assertFalse(window.go.isEnabled())
+        self.assertEqual(panel.big_state.text(), 'ไม่พบโมเดล Gemma')
+        window.show_installed_models(['gemma4:e2b'])
+        window.source.setPlainText('Wait here.')
+        with patch.object(LocalClient, 'translate_result', side_effect=OllamaConnectionError('offline')):
+            window.go.click()
+            self.wait_for_worker()
+        self.assertEqual(panel.big_state.text(), 'เชื่อมต่อ Ollama ไม่ได้')
+        self.assertEqual(panel.start_button.text(), 'ตรวจโมเดล')
+        self.assertFalse(window.go.isEnabled())
+        with patch.object(LocalClient, 'models', return_value=['gemma4:e2b']):
+            window.check_local_models()
+            self.wait_until(lambda: window.model_check is None)
+        self.assertTrue(window.go.isEnabled())
+        self.assertEqual(window.ready_model(), 'gemma4:e2b')
+
+    def test_result_keeps_its_filename_when_a_new_image_is_opened(self):
+        window = self.window
+        first = Path(self.directory) / 'first.png'
+        second = Path(self.directory) / 'second.png'
+        Image.new('RGB', (80, 40)).save(first)
+        Image.new('RGB', (80, 40), 'white').save(second)
+        with patch.object(QFileDialog, 'getOpenFileName', return_value=(str(first), '')):
+            window.choose.click()
+        with patch.object(LocalClient, 'translate_result', return_value=TranslationResult('Wait.', 'รอก่อน')):
+            window.go.click()
+            self.wait_for_worker()
+        self.assertEqual(window.result_input.text(), 'ภาพ first.png')
+        with patch.object(QFileDialog, 'getOpenFileName', return_value=(str(second), '')):
+            window.choose.click()
+        self.assertEqual(window.result_input.text(), 'คำแปลก่อนเปลี่ยนภาพ · ภาพ first.png')
+        self.assertEqual(window.output.toPlainText(), 'รอก่อน')
 
     def wait_until(self, condition):
         deadline = time.monotonic() + 5
@@ -220,12 +344,13 @@ class TestWindow(unittest.TestCase):
             return dialog.result()
 
         with patch('lorelens.game_picker.find_installed_games', return_value=titles), patch.object(GamePicker, 'exec', pick), \
-                patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.No) as offer, \
+                patch.object(QMessageBox, 'question') as question, \
                 patch.object(self.window.library_page, 'discover_sources') as discover:
             self.click(self.window.add_game)
             self.assertEqual(self.window.profile['name'], 'Ember Roads')
-            offer.assert_called_once()
+            question.assert_not_called()  # adding a game never blocks translation with a research question
             discover.assert_not_called()
+            self.assertIn('หน้าคลังข้อมูลเกม', self.window.status.text())
             self.assertFalse(self.window.library_page.permission.isChecked())
             custom_game = self.window.profile['id']
             chosen_row = 0
@@ -234,16 +359,24 @@ class TestWindow(unittest.TestCase):
             chosen_row = 1
             self.click(self.window.add_game)
             self.assertEqual(self.window.profile['id'], custom_game)
-            offer.assert_called_once(), 'only a newly added game is offered research'
+            self.assertNotIn('หน้าคลังข้อมูลเกม', self.window.status.text(), 'only a newly added game gets the hint')
         self.assertEqual(self.window.journal.library.games(), [(custom_game, 'Ember Roads')])
 
-    def test_yes_to_research_opens_the_library_and_looks_the_game_up(self):
-        with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes), \
-                patch.object(self.window.library_page, 'discover_sources') as discover:
-            self.window.offer_research('Ember Roads')
-        discover.assert_called_once()
-        self.assertIs(self.window.pages.currentWidget().widget(), self.window.library_page)
-        self.assertTrue(self.window.library_page.permission.isChecked())
+    def test_library_invites_research_for_a_game_without_notes_and_opens_the_glossary(self):
+        window = self.window
+        ember = window.journal.library.add_game('Ember Roads')
+        window.add_game_profile(ember, 'Ember Roads')
+        with patch.object(window.library_page, 'discover_sources') as discover:
+            window.library_page.set_game(ember, 'Ember Roads', window.profiles[ember])
+        discover.assert_not_called()  # reading the web stays user-driven
+        self.assertIn('ค้นหาข้อมูลเกมให้', window.library_page.status.text())
+        window.journal.library.add_notes(ember, ['Ember note'], '', '2026-12-07')
+        window.library_page.set_game(ember, 'Ember Roads', window.profiles[ember])
+        self.assertNotIn('ค้นหาข้อมูลเกมให้', window.library_page.status.text())
+        window.game.setCurrentIndex(window.game.findData(ember))
+        with patch.object(GlossaryDialog, 'exec', return_value=QDialog.DialogCode.Rejected) as opened:
+            window.library_page.glossary_button.click()
+        opened.assert_called_once()  # the library opens the same glossary dialog as the translator page
 
     def test_default_model_is_gemma4_e2b_when_installed(self):
         from lorelens.settings_panel import set_model_choices
@@ -270,6 +403,23 @@ class TestWindow(unittest.TestCase):
         self.assertTrue(window.live_page.quick.isVisible())
         window.watcher.left.emit()
         self.assertFalse(window.live_page.quick.isVisible())
+
+    def test_linked_game_in_front_opens_it_when_no_game_is_selected(self):
+        # AION 2 is not reopened at startup when no launcher reports it, but its linked window still brings it up.
+        journal = self.window.journal
+        journal.save_preferences({'game': 'aion2'})
+        journal.set_game_executable('aion2', 'aion2.exe')
+        journal.set_live_consent('aion2', 2, '2026-12-07')
+        self.scan.return_value = []
+        window = Window()
+        self.addCleanup(window.close)
+        self.assertIsNone(window.profile)
+        self.assertEqual(window.watcher.games, {'aion2.exe': 'aion2'})
+        with patch('lorelens.live_panel.foreground_exe', return_value=('aion2.exe', 42)):
+            window.watcher.entered.emit('aion2')
+        self.assertEqual(window.profile['id'], 'aion2')
+        self.assertTrue(window.live_page.quick.isVisible())
+        window.live_page.shutdown()
 
     def test_foreground_game_cannot_switch_an_inflight_translation(self):
         window = self.window
@@ -401,6 +551,7 @@ class TestWindow(unittest.TestCase):
                 window.show()
                 self.assertIn('เปิดไฟล์ข้อมูลในเครื่องไม่ได้', window.status.text())
                 window.game.setCurrentIndex(window.game.findData('aion2'))
+                window.show_installed_models(['gemma4:e2b'])
                 self.assertFalse(window.glossary.isEnabled())
                 window.source.setPlainText('Wait here.')
                 with patch('lorelens.app.LocalClient.translate_result', return_value=TranslationResult('Wait here.', 'รอที่นี่')):
@@ -474,6 +625,14 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(window.live_page.columns.direction(), QBoxLayout.Direction.TopToBottom)
         self.assertEqual(window.library_page.columns.direction(), QBoxLayout.Direction.TopToBottom)
         self.assertEqual(window.split.orientation(), Qt.Orientation.Vertical)
+        library = window.library_page
+        # Pixel widths are measured on native Windows (STATUS); offscreen fonts differ.
+        self.assertEqual(library.extra_actions.indexOf(library.suggest), 0, 'narrow: table buttons on two lines')
+        self.assertEqual(library.layout().contentsMargins().left(), 14)
+        window.resize(1160, 780)
+        window.fit_columns()
+        self.assertEqual(library.note_actions.indexOf(library.suggest), 2)
+        self.assertEqual(library.extra_actions.count(), 0)
 
     def test_subtitle_region_is_remembered_for_next_image_of_same_game_only(self):
         window = self.window

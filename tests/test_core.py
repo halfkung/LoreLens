@@ -11,7 +11,7 @@ from PIL import Image
 
 from lorelens.core import (
     BASE, NO_TEXT, PROMPT_BYTES, UNCLEAR, RecentLines, TranslationResult, Journal, LocalClient, load_profile, payload, protect_glossary,
-    read_screenshot, render_screenshot,
+    read_screenshot, render_screenshot, snap_to_glossary,
 )
 from lorelens.storage import crop_from_region, region_from_crop
 
@@ -221,6 +221,43 @@ class TestLocalClient(unittest.TestCase):
         self.assertIn('images', first)
         self.assertNotIn('images', second)
         self.assertEqual(json.loads(second['content'].partition('\n')[2])['current_text'], result.source)
+
+    def test_a_line_read_again_reuses_its_translation_without_a_second_request(self):
+        caption = 'Hold the gate.'
+        self.client.opener.open.side_effect = [
+            self.response(caption), self.response('รักษาประตูไว้'),
+            self.response(f' {caption}  '),  # the same line read again over moving scenery
+            self.response('Hold the gate!'), self.response('รักษาประตูไว้!'),
+        ]
+        reuse = {}
+        first = self.client.translate_result('gemma3:4b', load_profile(), image=b'abc', reuse=reuse)
+        again = self.client.translate_result('gemma3:4b', load_profile(), image=b'abd', reuse=reuse)
+        self.assertIs(again, first)
+        self.assertEqual(self.client.opener.open.call_count, 3, 'only the image is read again')
+        other = self.client.translate_result('gemma3:4b', load_profile(), image=b'abe', reuse=reuse)
+        self.assertEqual(other.translation, 'รักษาประตูไว้!')
+        self.assertEqual(len(reuse), 2)
+        profile = load_profile()
+        profile['glossary'] = {**profile['glossary'], 'gate': 'ประตูเมือง'}
+        self.client.opener.open.side_effect = [self.response(caption), self.response('รักษาประตูเมืองไว้')]
+        changed = self.client.translate_result('gemma3:4b', profile, image=b'abc', reuse=reuse)
+        self.assertEqual(changed.translation, 'รักษาประตูเมืองไว้', 'a glossary edit is not answered from the old translation')
+
+    def test_a_name_misread_by_one_letter_takes_the_glossary_spelling(self):
+        glossary = load_profile()['glossary']
+        self.assertEqual(snap_to_glossary('Lutheros\nHithanja waits for the Elyas.', glossary),
+                         'Luteros\nHithanya waits for the Elyos.')
+        for kept in ('Daevas and an Asmodian scout.', 'the lutheros', 'Lutheros-born', 'Power and Towel', 'Lutherans'):
+            with self.subTest(kept=kept):
+                self.assertEqual(snap_to_glossary(kept, glossary), kept)
+        self.assertEqual(snap_to_glossary('Towel', {'Tower': 'หอคอย'}), 'Towel', 'only names kept as they are')
+        self.assertEqual(snap_to_glossary('Darin', {'Karin': 'Karin', 'Davin': 'Davin'}), 'Darin', 'ambiguous')
+        self.client.opener.open.side_effect = [self.response('Lutheros\nHold the gate.'),
+                                               self.response('[NAME_1]\nรักษาประตูไว้')]
+        result = self.client.translate_result('gemma3:4b', load_profile(), image=b'abc')
+        self.assertEqual(result.source, 'Luteros\nHold the gate.')
+        self.assertEqual(result.translation, 'Luteros\nรักษาประตูไว้')
+        self.assertEqual(result.missing_terms, ())
 
     def test_english_translation_is_an_error(self):
         self.client.opener.open.return_value = self.response('This is the story of a scout.')

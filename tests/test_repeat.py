@@ -78,6 +78,7 @@ class TestRepeatedSubtitles(unittest.TestCase):
         self.addCleanup(window.close)
         window.show()
         window.game.setCurrentIndex(window.game.findData('aion2'))
+        window.show_installed_models(['gemma4:e2b'])
 
         def open_and_translate(path):
             with patch.object(QFileDialog, 'getOpenFileName', return_value=(str(path), '')):

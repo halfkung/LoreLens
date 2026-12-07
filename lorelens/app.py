@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from PIL import Image
 from .appearance import ScreenshotPreview, apply_theme, card, page_header, set_state
 from .core import (
-    DEFAULT_MODEL, Journal, LocalClient, RecentLines, caption_fingerprint, load_profile, read_screenshot, render_screenshot,
+    DEFAULT_MODEL, Journal, LocalClient, OllamaConnectionError, RecentLines, caption_fingerprint, load_profile, read_screenshot, render_screenshot,
     same_caption,
 )
 from .crop import CropDialog
@@ -113,6 +113,7 @@ class GlossaryDialog(QDialog):
 class Worker(QThread):
     finished_result = Signal(object, float)
     failed = Signal(str)
+    connection_failed = Signal(str)
 
     def __init__(self, args, parent):
         super().__init__(parent)
@@ -123,6 +124,9 @@ class Worker(QThread):
             start = time.monotonic()
             result = LocalClient().translate_result(**self.args)
             self.finished_result.emit(result, time.monotonic() - start)
+        except OllamaConnectionError as error:
+            self.connection_failed.emit(str(error))
+            self.failed.emit(str(error))
         except Exception as error:
             self.failed.emit(str(error))
 
@@ -151,6 +155,7 @@ class Window(QWidget):
         self.model_check = None
         self.rehearsal_dialog = None
         self.installed_models = None
+        self.model_phase = 'checking'
         self.ollama = OllamaService()
         self.preload_after_check = False
         self.model_warm = None
@@ -181,17 +186,18 @@ class Window(QWidget):
         side.addWidget(tagline)
         side.addSpacing(16)
         side.addWidget(self.side_label('เกมที่เล่น'))
-        self.game = QComboBox()
-        self.game.setAccessibleName('เกมที่เล่น')
+        self.game = QComboBox(self)
+        self.game.hide()
+        self.game_label = QLabel('ยังไม่ได้เลือกเกม')
+        self.game_label.setWordWrap(True)
         default_profile = load_profile()
         self.profiles = {default_profile['id']: default_profile}
         # Games with a profile shipped in LoreLens stay listed even when no launcher scan finds them (AION 2 is
-        # installable through NC's own launcher, which the Steam/Epic scan cannot see). Listed is not opened: such a
-        # game is reopened at startup only after the user has picked it (see remember_choice).
+        # installable through NC's own launcher, which the Steam/Epic scan cannot see).
         self.builtin_games = {default_profile['id']}
         self.manual_games = {name.removeprefix('manual_game:') for name, value in preferences.items()
                              if name.startswith('manual_game:') and value == '1'}
-        side.addWidget(self.game)
+        side.addWidget(self.game_label)
         self.add_game = QPushButton('เลือกเกม…')
         self.add_game.setObjectName('link')
         self.add_game.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -231,8 +237,11 @@ class Window(QWidget):
         self.pages = QStackedWidget()
         root.addWidget(self.pages, 1)
 
-        self.live_page = LivePanel(self.journal, self.model.currentText, self.current_glossary_profile, self)
+        self.live_page = LivePanel(self.journal, self.ready_model, self.current_glossary_profile, self,
+                                   model_status=lambda: (self.model_state.text(), self.model_phase in ('checking', 'loading')))
         self.live_page.settings_requested.connect(self.open_settings)
+        self.live_page.rehearsal_requested.connect(self.open_rehearsal)
+        self.live_page.session.connection_failed.connect(self.model_check_failed)
         self.live_page.state.connect(self.show_live_state)
         self.watcher = GameWatcher(self)
         self.watcher.entered.connect(self.game_in_front)
@@ -303,6 +312,13 @@ class Window(QWidget):
         self.output.setObjectName('thaiOutput')
         self.output.setAccessibleName('คำแปลภาษาไทย')
         self.output.setPlaceholderText('คำแปลจะแสดงที่นี่')
+        self.result_input = QLabel()
+        self.result_input.setObjectName('hint')
+        self.result_input.setWordWrap(True)
+        self.result_input.setTextFormat(Qt.TextFormat.PlainText)
+        self.result_input.hide()
+        self.translation_input = ''
+        results.addWidget(self.result_input)
         results.addWidget(self.output, 3)
         row = QHBoxLayout()
         label = QLabel('ต้นฉบับที่โมเดลอ่านได้')
@@ -336,8 +352,13 @@ class Window(QWidget):
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
         self.transcript.textChanged.connect(self.update_retranslate)
-        self.library_page = LibraryPanel(self.journal, self.model.currentText, self)
+        self.library_page = LibraryPanel(self.journal, self.ready_model, self)
+        self.library_page.glossary_requested.connect(self.edit_glossary)
         self.add_page(self.library_page, 'คลังข้อมูลเกม')
+        # Tab follows the sidebar from top to bottom, then the page; the menu buttons were created after the pages.
+        order = [self.add_game, *self.nav_buttons, self.model, self.settings]
+        for first, second in zip(order, order[1:]):
+            QWidget.setTabOrder(first, second)
         empty = QWidget()
         empty.setObjectName('page')
         empty_layout = QVBoxLayout(empty)
@@ -361,7 +382,8 @@ class Window(QWidget):
         self.game.currentIndexChanged.connect(self.select_game)
         self.game.activated.connect(self.remember_choice)
         self.model.currentIndexChanged.connect(lambda: self.live_page.refresh())
-        self.refresh_game_choices(find_installed_games(), preferences.get('game', ''))
+        self.reopen_game = preferences.get('reopen_game') == '1'
+        self.refresh_game_choices(find_installed_games(), preferences.get('game', '') if self.reopen_game else '')
         QShortcut(QKeySequence('Ctrl+O'), self.translator, activated=self.choose.click)
         QShortcut(QKeySequence('Ctrl+Return'), self.translator, activated=self.go.click)
         self.show_page(self.nav.checkedId() if self.nav.checkedId() >= 0 else 0)
@@ -385,6 +407,7 @@ class Window(QWidget):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
         scroll.setWidget(page)
+        scroll.setAccessibleName(title)
         index = self.pages.addWidget(scroll)
         button = QPushButton(title)
         button.setObjectName('nav')
@@ -408,9 +431,10 @@ class Window(QWidget):
             pass
 
     def game_in_front(self, game):
-        """Switch only when there is no other live session, pending work or draft."""
-        if self.profile is None:
-            return
+        """Switch only when there is no other live session, pending work or draft.
+
+        The watcher only knows games whose window the user linked in the live page, so a game in front is an
+        explicit choice even when no game is selected yet (AION 2 is not found by the Steam/Epic scan)."""
         if game != self.game.currentData():
             self.live_page.set_game_in_front(False)
             if (not self.game.isEnabled() or self.live_page.session.running or self.live_page.picking
@@ -443,6 +467,7 @@ class Window(QWidget):
                 columns.setDirection(direction)
         live_margin = 28 if wide else 14
         self.live_page.layout().setContentsMargins(live_margin, 16, live_margin, 12)
+        self.library_page.set_compact(not wide)
         orientation = Qt.Orientation.Horizontal if wide else Qt.Orientation.Vertical
         if self.split.orientation() != orientation:
             self.split.setOrientation(orientation)
@@ -492,7 +517,7 @@ class Window(QWidget):
     def open_rehearsal(self):
         if self.rehearsal_dialog is not None or self.worker is not None or self.model_check is not None:
             return
-        model = self.model.currentText()
+        model = self.ready_model()
         if not model:
             self.status.setText('ตรวจสอบโมเดล Gemma ในหน้าตั้งค่าก่อนเริ่มลองซับ')
             return
@@ -514,17 +539,19 @@ class Window(QWidget):
         self.update_game_actions()
 
     def open_settings(self):
-        current = {'game': self.game.currentData(), 'model': self.model.currentText()}
+        current = {'model': self.model.currentText()}
         if self.journal is not None:
             try:
                 current.update(self.journal.preferences())
             except sqlite3.Error as error:
                 QMessageBox.warning(self, 'อ่านการตั้งค่าไม่ได้', str(error))
-        available = {identifier: profile for identifier, profile in self.profiles.items()
-                     if self.game.findData(identifier) > 0}
-        dialog = SettingsDialog(self.journal, available, current, self, self.installed_models, self.ollama)
+        current['game'] = self.game.currentData() or ''
+        dialog = SettingsDialog(self.journal, self.profiles, current, self, self.installed_models, self.ollama)
         dialog.models_found.connect(self.show_installed_models)
+        dialog.checking_models.connect(lambda: self.set_model_status('checking', 'กำลังตรวจ Ollama…'))
+        dialog.model_check_failed.connect(self.model_check_failed)
         if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.reopen_game = dialog.reopen_game.isChecked()
             self.status.setText('บันทึกการตั้งค่าแล้ว จะใช้ตอนเปิดแอปครั้งถัดไป')
         dialog.deleteLater()
 
@@ -538,7 +565,7 @@ class Window(QWidget):
 
     def check_local_models(self, startup=False):
         """Find the installed models. At startup, also start the local Ollama and preload the model if enabled."""
-        if self.model_check is not None:
+        if self.model_check is not None or self.model_warm is not None:
             return
         self.go.setEnabled(False)
         self.model.setEnabled(False)
@@ -547,13 +574,12 @@ class Window(QWidget):
         if self.preload_after_check:
             ollama = self.ollama
             operation = lambda: (ollama.ensure(), ollama.client.models())[1]  # noqa: E731
-            self.model_state.setText('กำลังเปิด Ollama…')
+            self.set_model_status('checking', 'กำลังเปิด Ollama…')
             self.status.setText('กำลังเปิด Ollama ในเครื่องและเตรียมโมเดล…')
         else:
             operation = lambda: LocalClient().models()  # noqa: E731
-            self.model_state.setText('กำลังตรวจ Ollama…')
+            self.set_model_status('checking', 'กำลังตรวจ Ollama…')
             self.status.setText('กำลังตรวจโมเดลในเครื่อง…')
-        set_state(self.model_state, 'off')
         self.model_check = BackgroundTask(operation, self)
         self.update_game_actions()
         self.model_check.ready.connect(self.show_installed_models)
@@ -564,25 +590,25 @@ class Window(QWidget):
     def show_installed_models(self, tags):
         self.installed_models = tags
         previous = self.model.currentText()
+        was_ready = self.model_phase == 'ready'
         set_model_choices(self.model, tags, previous)
         selected = self.model.currentText()
-        self.model_state.setText('พร้อมใช้' if selected else 'ไม่พบโมเดล Gemma')
-        set_state(self.model_state, 'ok' if selected else 'warn')
-        self.live_page.refresh()
         if not selected:
+            self.set_model_status('unavailable', 'ไม่พบโมเดล Gemma')
             self.show_model_status('ยังไม่มีโมเดล Gemma ที่รองรับ ติดตั้งแล้วกดตรวจอีกครั้งในหน้าตั้งค่า')
         elif self.preload_after_check:
             self.preload_model(selected)
-        elif self.model_check is not None or selected != previous:
-            self.show_model_status(f'{selected} พร้อมแล้ว เปิดไฟล์ภาพหรือวางบทพูดเพื่อเริ่มแปล')
+        else:
+            self.set_model_status('ready', 'พร้อมใช้')
+            if not was_ready or selected != previous:
+                self.show_model_status(f'{selected} พร้อมแล้ว เปิดไฟล์ภาพหรือวางบทพูดเพื่อเริ่มแปล')
         self.preload_after_check = False
 
     def preload_model(self, model):
         """Load the model into memory now, so the first caption does not wait for a cold start."""
         if self.model_warm is not None:
             return
-        self.model_state.setText('กำลังโหลดโมเดล…')
-        set_state(self.model_state, 'off')
+        self.set_model_status('loading', 'กำลังโหลดโมเดล…')
         self.show_model_status(f'กำลังโหลด {model} ให้พร้อม ใช้งานหน้าอื่นได้ระหว่างรอ')
         self.model_warm = BackgroundTask(lambda: LocalClient().load(model, keep_alive='10m'), self)
         self.model_warm.ready.connect(lambda _: self.model_loaded(model))
@@ -591,24 +617,35 @@ class Window(QWidget):
         self.model_warm.start()
 
     def model_loaded(self, model):
-        self.model_state.setText('พร้อมใช้')
-        set_state(self.model_state, 'ok')
+        self.set_model_status('ready', 'พร้อมใช้')
         self.show_model_status(f'{model} โหลดพร้อมแล้ว เริ่มแปลสดหรือเปิดภาพได้เลย')
 
     def model_load_failed(self, message):
-        self.model_state.setText('โหลดโมเดลไม่สำเร็จ')
-        set_state(self.model_state, 'warn')
+        self.set_model_status('unavailable', 'โหลดโมเดลไม่สำเร็จ')
         self.show_model_status(message)
 
     def finish_preload(self):
         self.model_warm.deleteLater()
         self.model_warm = None
+        self.update_game_actions()
 
     def model_check_failed(self, message):
         self.preload_after_check = False
-        self.model_state.setText('เชื่อมต่อ Ollama ไม่ได้')
-        set_state(self.model_state, 'warn')
+        self.set_model_status('unavailable', 'เชื่อมต่อ Ollama ไม่ได้')
         self.show_model_status(message)
+
+    def set_model_status(self, phase, label):
+        self.model_phase = phase
+        self.model_state.setText(label)
+        set_state(self.model_state, 'ok' if phase == 'ready' else 'warn' if phase == 'unavailable' else 'off')
+        if phase != 'ready' and self.live_page.session.running:
+            self.live_page.stop()
+        self.live_page.refresh()
+        self.update_game_actions()
+        self.update_retranslate()
+
+    def ready_model(self):
+        return self.model.currentText() if self.model_phase == 'ready' else ''
 
     def show_model_status(self, message):
         if self.journal is None:
@@ -618,10 +655,7 @@ class Window(QWidget):
     def finish_model_check(self):
         self.model_check.deleteLater()
         self.model_check = None
-        self.model.setEnabled(True)
         self.update_game_actions()
-        self.settings.setEnabled(True)
-        self.go.setEnabled(True)
 
     def add_game_profile(self, identifier, name):
         self.profiles[identifier] = {
@@ -634,26 +668,25 @@ class Window(QWidget):
         return identifier in self.builtin_games or identifier in self.manual_games
 
     def refresh_game_choices(self, installed, selected):
-        installed_names = {game.name.casefold() for game in installed}
+        self.detected_games = {game.name.casefold(): game.launcher for game in installed}
         with QSignalBlocker(self.game):
             self.game.clear()
             self.game.addItem('ยังไม่ได้เลือกเกม', '')
             for identifier, profile in self.profiles.items():
-                if self.always_listed(identifier) or profile['name'].casefold() in installed_names:
-                    self.game.addItem(profile['name'], identifier)
-            index = self.game.findData(selected)
-            listed_only = (selected in self.builtin_games and selected not in self.manual_games
-                           and self.profiles[selected]['name'].casefold() not in installed_names)
-            self.game.setCurrentIndex(0 if listed_only else max(0, index))
+                name = profile['name']
+                launcher = self.detected_games.get(name.casefold())
+                if self.always_listed(identifier) or launcher:
+                    status = f'ตรวจพบจาก {launcher}' if launcher else 'โปรไฟล์'
+                    self.game.addItem(f'{name} · {status}', identifier)
+            # At startup the last game reopens only when the user turned that on in settings (off by default);
+            # it then opens if it is still listed: found by a launcher, built in, or chosen before as a profile.
+            self.game.setCurrentIndex(max(0, self.game.findData(selected)))
         self.select_game()
-        if self.profile is None and selected in self.builtin_games:
-            self.empty_hint.setText(f'ไม่พบ {self.profiles[selected]["name"]} จาก Steam หรือ Epic '
-                                    'เลือกจากช่อง "เกมที่เล่น" เพื่อใช้ต่อ แอปจะจำไว้สำหรับครั้งถัดไป')
-        elif self.profile is None and selected:
+        if self.profile is None and selected:
             self.empty_hint.setText('ไม่พบเกมที่เลือกไว้ในเครื่อง เลือกเกมอื่น หรือเพิ่มด้วยชื่อเพื่อใช้กับภาพที่บันทึกไว้')
 
     def remember_choice(self, index):
-        """The user picked a built-in game that no launcher reports: keep it, like a game added by name."""
+        """Keep an explicitly chosen offline profile in the game list."""
         identifier = self.game.itemData(index)
         if (identifier not in self.builtin_games or identifier in self.manual_games or self.journal is None
                 or self.game.currentData() != identifier):
@@ -671,12 +704,16 @@ class Window(QWidget):
     def create_game(self):
         if not self.add_game.isEnabled():
             return
-        picker = GamePicker(self)
+        picker = GamePicker(self, [profile['name'] for profile in self.profiles.values()],
+                            game_selected=self.profile is not None)
         accepted = picker.exec() == QDialog.DialogCode.Accepted
         name = game_name(picker.selected_name)
         installed = picker.installed_games
         manual = not picker.selected_installed
         picker.deleteLater()
+        if accepted and picker.clear_selection:
+            self.refresh_game_choices(installed, '')
+            return
         if not accepted or not name:
             if accepted:
                 QMessageBox.warning(self, 'ชื่อเกมไม่ถูกต้อง', 'กรอกชื่อเกมยาวไม่เกิน 80 ตัวอักษร')
@@ -700,21 +737,8 @@ class Window(QWidget):
             self.manual_games.discard(identifier)
         self.refresh_game_choices(installed, identifier)
         if new_game and self.journal is not None and self.game.currentData() == identifier:
-            self.offer_research(name)
-
-    def offer_research(self, name):
-        """Ask once, right after a game is added, whether to look up its background. Nothing is read without a yes."""
-        answer = QMessageBox.question(
-            self, 'หาข้อมูลเกม',
-            f'ให้ LoreLens หาหน้า Wikipedia ของ {name} แล้วให้โมเดลในเครื่องสรุปข้อมูลพื้นฐานของโลกเกมเป็นโน้ตร่างไหม\n\n'
-            'อ่านเฉพาะหน้าสาธารณะ ไม่มีค่าใช้จ่าย โน้ตจะใช้ตอนแปลหลังจากคุณตรวจและกดอนุมัติแล้วเท่านั้น\n'
-            'กด Yes ถือว่าคุณยืนยันว่ามีสิทธิ์ใช้ข้อมูลสาธารณะจากแหล่งนั้น')
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        self.show_page(next(index for index in range(self.pages.count())
-                            if self.pages.widget(index).widget() is self.library_page))
-        self.library_page.permission.setChecked(True)
-        self.library_page.discover_sources()
+            # No question box: the player can translate right away. Looking up the game stays one click away.
+            self.status.setText(f'เพิ่ม {name} แล้ว แปลได้เลย · หาข้อมูลพื้นหลังของเกมได้ที่หน้าคลังข้อมูลเกม')
 
     def select_game(self):
         identifier = self.game.currentData()
@@ -732,12 +756,15 @@ class Window(QWidget):
                     self.game.setCurrentIndex(index)
                 return
         self.result = None
+        self.result_input.hide()
         self.recent.clear()
         self.result_in_context = False
         self.forget_repeat()
         self.update_context_label()
         self.profile = self.profiles.get(identifier)
         name = self.profile['name'] if self.profile else ''
+        self.game_label.setText(name or 'ยังไม่ได้เลือกเกม')
+        self.add_game.setText('เปลี่ยนเกม…' if name else 'เลือกเกม…')
         self.setWindowTitle(f'LoreLens · {name}' if name else 'LoreLens')
         self.source.clear()
         self.transcript.clear()
@@ -750,8 +777,14 @@ class Window(QWidget):
             self.live_page.set_game_in_front(True)
         self.status.setText(f'พร้อมแปล {name}' if name else 'เลือกเกมก่อนเริ่มแปล')
         self.empty_hint.setText(CHOOSE_GAME_HINT)
+        if self.reopen_game and identifier and self.journal is not None:
+            try:
+                self.journal.save_preferences({'game': identifier})
+            except sqlite3.Error as error:
+                self.status.setText(f'จำเกมล่าสุดไม่สำเร็จ · {error}')
         self.glossary.setEnabled(self.profile is not None and self.journal is not None)
         self.show_page(max(0, self.nav.checkedId()))
+        self.update_game_actions()
 
     def load_region(self):
         self.region = None
@@ -775,9 +808,14 @@ class Window(QWidget):
     def update_game_actions(self):
         ready = self.worker is None and self.library_page.worker is None and self.rehearsal_dialog is None
         self.game.setEnabled(ready)
-        self.rehearsal.setEnabled(ready and self.rehearsal_dialog is None and self.model_check is None)
+        can_translate = self.profile is not None and self.ready_model() and self.worker is None
+        self.go.setEnabled(bool(can_translate))
+        self.rehearsal.setEnabled(ready and bool(can_translate))
         self.add_game.setEnabled(ready)
         self.empty_choose.setEnabled(ready)
+        system_busy = self.model_check is not None or self.model_warm is not None
+        self.settings.setEnabled(not system_busy)
+        self.model.setEnabled(not system_busy)
 
     def open_image(self):
         path, _ = QFileDialog.getOpenFileName(self, 'เปิดไฟล์ภาพ', '', 'Images (*.png *.jpg *.jpeg *.webp)')
@@ -836,7 +874,7 @@ class Window(QWidget):
 
     def image_status(self, message):
         if self.result is not None:
-            message += ' · คำแปลด้านขวาเป็นของภาพก่อนหน้า'
+            self.result_input.setText(f'คำแปลก่อนเปลี่ยนภาพ · {self.translation_input}')
         self.status.setText(message)
 
     def update_image_actions(self):
@@ -884,19 +922,22 @@ class Window(QWidget):
         self.start_translation(self.source.toPlainText().strip(), self.image)
 
     def translate_edited_source(self):
+        if self.worker is not None or not self.ready_model():
+            return
         # The edited source corrects the last line, so its misread version must not be context for itself.
         if self.result_in_context and self.worker is None:
             self.recent.drop_last()
             self.result_in_context = False
         # The stored image result holds the misread source, so the same image must be read again.
         self.forget_repeat()
-        self.start_translation(self.transcript.toPlainText().strip(), None)
+        self.start_translation(self.transcript.toPlainText().strip(), None, self.translation_input)
 
-    def start_translation(self, text, image):
+    def start_translation(self, text, image, source_label=None):
         if self.profile is None or self.worker is not None or self.model_check is not None:
             return
-        if not self.model.currentText():
-            self.status.setText('ยังไม่มีโมเดล Gemma ที่รองรับ ติดตั้งแล้วกดตรวจอีกครั้งในหน้าตั้งค่า')
+        model = self.ready_model()
+        if not model:
+            self.status.setText(f'{self.model_state.text()} · ดูที่ตั้งค่าและตรวจระบบ')
             return
         if not text and not image:
             QMessageBox.warning(self, 'ยังไม่มีข้อความ', 'วางบทพูดหรือเปิดไฟล์ภาพก่อนกดแปล')
@@ -906,7 +947,8 @@ class Window(QWidget):
         except (ValueError, sqlite3.Error) as error:
             self.status.setText(f'อ่านคำศัพท์เกมไม่ได้ เปิดหน้าคำศัพท์เกมเพื่อตรวจ · {error}')
             return
-        key = (self.model.currentText(), text, json.dumps(profile['glossary'], sort_keys=True))
+        self.translation_input = source_label or (f'ภาพ {self.image_name}' if image else 'ข้อความที่วาง')
+        key = (model, text, json.dumps(profile['glossary'], sort_keys=True))
         fingerprint = caption_fingerprint(image) if image else None
         if (fingerprint is not None and self.repeat is not None and self.repeat[0] == key
                 and same_caption(fingerprint, self.repeat[1])):
@@ -914,12 +956,13 @@ class Window(QWidget):
             return
         self.pending_repeat = (key, fingerprint) if fingerprint is not None else None
         self.result = None
+        self.result_input.hide()
         self.go.setEnabled(False)
         self.glossary.setEnabled(False)
         self.transcript.clear()
         self.output.clear()
         self.status.setText('กำลังแปลในเครื่อง…')
-        self.worker = Worker(dict(model=self.model.currentText(), profile=profile, text=text,
+        self.worker = Worker(dict(model=model, profile=profile, text=text,
                                   image=image, journal=self.journal, recent=self.recent.snapshot()), self)
         self.update_game_actions()
         self.update_image_actions()
@@ -927,6 +970,7 @@ class Window(QWidget):
         self.update_context_label()
         self.worker.finished_result.connect(self.success)
         self.worker.failed.connect(self.failure)
+        self.worker.connection_failed.connect(self.model_check_failed)
         self.worker.finished.connect(self.finish_translation)
         self.worker.start()
 
@@ -936,6 +980,8 @@ class Window(QWidget):
         self.result_in_context = False
         self.transcript.setPlainText(result.source)
         self.output.setPlainText(result.translation)
+        self.result_input.setText(self.translation_input)
+        self.result_input.show()
         self.status.setText('ซับเหมือนภาพก่อนหน้า ใช้คำแปลเดิมโดยไม่ต้องรอโมเดล '
                             '· ถ้าต้องการแปลใหม่ ให้กดแปลต้นฉบับอีกครั้ง')
 
@@ -951,6 +997,8 @@ class Window(QWidget):
         self.result_in_context = self.recent.add(result)
         self.transcript.setPlainText(result.source)
         self.output.setPlainText(result.translation)
+        self.result_input.setText(self.translation_input)
+        self.result_input.show()
         messages = [f'แปลเสร็จใน {seconds:.2f} วินาที']
         if result.status == 'no_text':
             messages.append('ไม่พบบทพูดหรือคำบรรยายในภาพ')
@@ -968,7 +1016,6 @@ class Window(QWidget):
     def finish_translation(self):
         self.worker.deleteLater()
         self.worker = None
-        self.go.setEnabled(True)
         self.update_game_actions()
         self.update_image_actions()
         self.glossary.setEnabled(self.journal is not None)
@@ -976,7 +1023,7 @@ class Window(QWidget):
         self.update_context_label()
 
     def update_retranslate(self):
-        self.retranslate.setEnabled(self.worker is None and bool(self.transcript.toPlainText().strip()))
+        self.retranslate.setEnabled(self.worker is None and bool(self.ready_model() and self.transcript.toPlainText().strip()))
 
     def closeEvent(self, event):
         if (self.worker is not None or self.library_page.worker is not None

@@ -1,5 +1,55 @@
 # Status — 2026-12-07
 
+## UX phase 3 · Keeping up with subtitles (in progress)
+
+The user reported that Thai captions sometimes lagged behind the game. Measured with a stand-in game window (1459×300, borderless, scenery of blurred blocks moving every 100 ms behind a centred two-line subtitle, 30 AION-style lines with glossary names), real desktop capture through `LivePanel`, and local `gemma4:e2b` on the RTX 4070 Laptop GPU with no game running. Latency is from the line appearing to the Thai caption being shown; a stale caption is an old line's Thai shown while a newer line is on screen. Both builds were run from separate checkouts in the same session. Scripts and raw logs stayed in the session scratchpad.
+
+| Build · line every | Lines shown | Median | P95 | Max | Stale |
+| --- | --- | --- | --- | --- | --- |
+| `228f674` · 3 s (1 run) | 29/30 | 1.51 s | 2.38 s | 2.49 s | 0 |
+| `228f674` · 1.5 s (2 runs) | 24/30, 30/30 | 1.15 s, 1.08 s | 1.78 s, 1.28 s | 1.96 s, 1.41 s | 7, 0 |
+| Working tree · 3 s (3 runs) | 30/30 each | 0.77–0.81 s | 1.00–1.02 s | 1.07–1.90 s | 0 |
+| Working tree · 1.5 s (3 runs, one over dark scenery) | 30/30 each | 0.75–0.83 s | 0.85–0.97 s | 1.08–1.45 s | 0 |
+
+The model itself took about 0.6 s for both calls when the GPU was free; the delay came from the live loop:
+
+- **Scenery read as typing.** `caption_growing` counted gained text-like pixels, so bright scenery sliding behind the same line looked like text still typing out (up to 242 of 270 looks on one synthetic background) and held the translation for up to 4 s, missing whole lines. It now requires the text to reach further left, right, up or down by 8 px. Over 8 random backgrounds: 0 of 720 false detections, and two more letters were detected in 91 of 94 cases (the old rule: 57–80 of 94).
+- **Results thrown away in flight.** Any small change while a request was running started a new generation and discarded the result for the line still on screen. Only a clearly different line (`CLEAR_CHANGE`, same line ≤0.49 and next line ≥1.27 of the mask on 30 lines) now discards it and takes the old Thai caption down at once; smaller changes queue one more read, and the same line read again is not shown twice.
+- **Waiting.** Looks every 250 ms instead of 400 ms, a 100 ms second look before sending, a new line skips the back-off, and the back-off for repeated reads is capped at 2 s. Auto mode now also stops after repeated Ollama failures when lines change faster than requests fail.
+- **Repeated lines.** A line read again over moving scenery reuses its translation without the text request (64 lines per game, memory only), and a line shown again after a flash is not added to the scene context twice.
+- **Names.** All 24 misses in the first glossary check were the speaker Luteros, which the vision model read as “Lutheros” 20 times and the translation then turned into “ลูเธอร์อส”. A capitalised word one letter away from a name the glossary keeps unchanged now takes the glossary spelling; plurals, prefixes, lower-case words and words near two names are left alone. Glossary names in the Thai output: 88/112 before, 56/56 after. Prohibitions (“Do not …”) kept their meaning in 36/36 shown lines.
+- Two translations in a row slower than 3 s show a hint on the live page to lower game graphics or cap FPS. README has a section on captions that cannot keep up.
+
+Not measured yet: GPU contention with a real game (the likely cause of slow translations during play), text that types out or fades in under real capture, AION 2 itself, and Alt+Tab, pause, stop and closing the game after these changes (the existing automated tests for them pass).
+
+**Build v0.9.2.** Built `dist/LoreLens-Setup-0.9.2.exe` (85 MB) with `packaging/build_exe.py`. A quiet install into a temporary folder (own shortcut folder and registry name), an upgrade over it, a launch with temporary data (window `LoreLens` open after 8 s, journal created) and the quiet uninstaller all succeeded; `install.json` and the registry entry reported 0.9.2, and uninstall removed the program, shortcut and registry entry while keeping the data.
+
+## UX phase 2 · First setup, glossary access and narrow windows (in progress)
+
+Follow-up on the same day:
+
+- **Reopening the last game is now a choice.** Settings replaces the startup-game list with **เปิดเกมล่าสุดให้เลยเมื่อเปิด LoreLens**, off by default. While it is off, the app starts with no game selected and choosing a game saves nothing. While it is on, the game used last is saved and reopens if it is still listed (detected by a launcher, built in, or chosen before as a profile). Unticking it forgets the game.
+- **Keyboard.** Tab followed the page content before the sidebar menu on the live page. Tab now goes through the sidebar from top to bottom, then the page, on all three pages, and every Tab stop has a visible text or accessible name (page scroll areas, the URL field, the note filter and the notes table had none). Checked offscreen at 1160×780 and covered by a test.
+- **Sample caption for a new user.** A test now starts with no saved game, picks AION 2, and reaches a Thai sample caption with one click on **ลองซับ**, using the four built-in sample frames, without opening the game or saved screenshots.
+- `python -m unittest discover -s tests -v` passed 162 tests and `python -m compileall -q lorelens tests` passed. A real 150% Windows scaling setting is still untested.
+
+Earlier on 2026-12-07:
+
+Phase 2 was started in the working tree and left with 29 failing tests: `app.py` connected `LibraryPanel.glossary_requested`, which did not exist yet, and two tests still expected the removed research question after adding a game. Completed and checked:
+
+- The library header has **คำศัพท์เกม**, which opens the same glossary dialog as the translator page. Adding a game no longer asks about research; the status points to the library, and a game with no sources or notes shows how to start **ค้นหาข้อมูลเกมให้** there. Nothing is read without that click.
+- **Fixed a regression:** with startup selection limited to detected installations, AION 2 (not found by Steam/Epic) opened with no game selected, and `game_in_front` returned early, so the quick bar never appeared over the game. A game in front whose window the user linked now selects that game when nothing is selected, subject to the same busy/draft guards. Native check with Character Map as the linked program and a saved AION 2 preference: startup profile none, then with the stand-in in front the profile became AION 2 and the quick bar was visible.
+- At 740×600 the library scrolled 56 px sideways (28 px page margins on a card needing 494 px). Narrow windows now use 14 px margins and move **เสนอคำศัพท์จากโน้ต** to a second line. Native measurement on a 100% and a 125% monitor, and with `QT_SCALE_FACTOR=1.5` on both: no page scrolls horizontally at 740×600 or 1160×780.
+- When setup is complete and **ปรับซับและปุ่มลัด** is closed, the live page's latest-caption card uses the full width instead of leaving the empty left column.
+- `python -m unittest discover -s tests -v` passed 152 tests. `python -m compileall -q lorelens tests` passed. Not done in phase 2: keyboard-only and Tab-order checks, a real 150% Windows scaling setting (only the Qt scale factor was used), and first-run onboarding with a sample caption for users without saved frames.
+
+## UX phase 1 · Model status, game choices and result labels
+
+- The local-model check, preload and inference connection errors feed the same status. Live capture stops when the app starts a new model check or confirms a dropped connection. Live start and standalone inference become available after the local model is confirmed again. Model-dependent library actions guide users to diagnostics when unavailable.
+- The game picker labels discovered installations and saved profiles. At startup only a detected installation can reopen from the saved preference. Older and manually added profiles are still selectable. The library count uses the same rows as bulk actions, and the result pane retains its source filename after an image change.
+- Native Windows smoke used an isolated database and a simulated missing installation and failed connection. The saved profile and note reopened from the picker. An actual Ollama check recovered the ready state. Local Vision with `gemma4:e2b` translated a synthetic “Do not open the gate.” frame to “อย่าเปิดประตู” in 9.58 s on that request. The output stayed attributed to the original file when opening the next image. This was a single desktop test, without a game or latency benchmark.
+- `python -m unittest discover -s tests -v` passed 150 tests in 20.363 s. `python -m compileall -q lorelens tests` passed.
+
 ## UX UI review 2026-12-07
 
 - Reviewed GitHub main at `cb70f59`. The Windows checkout also contained existing uncommitted changes to `lorelens/app.py` and `tests/test_app.py` that keep the bundled AION 2 profile available. The walkthrough and suite below used that checkout. The first release-planning decision is how a saved offline profile should appear when the launcher cannot verify installation.

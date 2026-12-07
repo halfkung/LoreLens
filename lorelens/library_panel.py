@@ -86,6 +86,7 @@ class TermDialog(QDialog):
 
 class LibraryPanel(QWidget):
     busy = Signal(bool)
+    glossary_requested = Signal()  # the game's glossary is edited in the main window's dialog
 
     def __init__(self, journal, model, parent):
         super().__init__(parent)
@@ -105,8 +106,12 @@ class LibraryPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 22, 28, 18)
         layout.setSpacing(14)
+        self.glossary_button = QPushButton('คำศัพท์เกม')
+        self.glossary_button.setObjectName('ghost')
+        self.glossary_button.setToolTip('แก้ชื่อเฉพาะและคำแปลที่ใช้ทุกครั้งที่แปลเกมนี้')
+        self.glossary_button.clicked.connect(self.glossary_requested)
         layout.addWidget(page_header('คลังข้อมูลเกม', 'ให้โมเดลอ่านแหล่งข้อมูลสาธารณะ แล้วเลือกเก็บเฉพาะโน้ตที่ตรวจแล้ว '
-                                     'โน้ตที่อนุมัติใช้เป็นบริบทตอนแปลของเกมนี้เท่านั้น'))
+                                     'โน้ตที่อนุมัติใช้เป็นบริบทตอนแปลของเกมนี้เท่านั้น', (self.glossary_button,)))
         self.columns = columns = QHBoxLayout()
         columns.setSpacing(14)
         layout.addLayout(columns, 1)
@@ -131,6 +136,7 @@ class LibraryPanel(QWidget):
         read.addWidget(self.remove_source, 0, Qt.AlignmentFlag.AlignLeft)
         self.url = QLineEdit()
         self.url.setPlaceholderText('วาง URL หน้าเว็บสาธารณะเกี่ยวกับเกม')
+        self.url.setAccessibleName('URL หน้าเว็บสาธารณะ')
         self.keep_source = QPushButton('เพิ่มเข้ารายการ')
         self.keep_source.setToolTip('เก็บ URL นี้ไว้ในรายการแหล่งข้อมูลของเกมนี้')
         self.keep_source.clicked.connect(self.add_source)
@@ -208,11 +214,13 @@ class LibraryPanel(QWidget):
         pick.addWidget(self.picked)
         self.show_filter = QComboBox()
         self.show_filter.addItems(['แสดงทั้งหมด', 'เฉพาะร่าง', 'เฉพาะที่อนุมัติแล้ว'])
+        self.show_filter.setAccessibleName('กรองโน้ต')
         self.show_filter.currentIndexChanged.connect(self.apply_filter)
         pick.addWidget(self.show_filter)
         notes.addLayout(pick)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(['โน้ต', 'ที่มา', 'สถานะ'])
+        self.table.setAccessibleName('โน้ตของเกม')
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
@@ -223,6 +231,7 @@ class LibraryPanel(QWidget):
         self.table.verticalHeader().setVisible(False)
         header.sectionResized.connect(lambda *_: self.table.resizeRowsToContents())
         self.table.itemChanged.connect(self.update_picked)
+        self.table.itemSelectionChanged.connect(self.update_picked)
         self.table.setWordWrap(True)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -246,6 +255,11 @@ class LibraryPanel(QWidget):
         actions.addStretch(1)
         actions.addWidget(remove)
         notes.addLayout(actions)
+        self.note_actions = actions
+        # On a narrow window the suggestion button moves to its own line so the page never scrolls sideways.
+        self.extra_actions = QHBoxLayout()
+        notes.addLayout(self.extra_actions)
+        self.compact = False
         columns.addWidget(notes_card, 7)
 
         self.status = QLabel()
@@ -257,6 +271,23 @@ class LibraryPanel(QWidget):
         self.note.textChanged.connect(self.note_changed)
         self.draft.setEnabled(False)
         self.setEnabled(self.store is not None)
+
+    def set_compact(self, compact):
+        """Narrow window: smaller page margins and the table buttons on two lines."""
+        margin = 14 if compact else 28
+        self.layout().setContentsMargins(margin, 22, margin, 18)
+        if compact == self.compact:
+            return
+        self.compact = compact
+        if compact:
+            self.note_actions.removeWidget(self.suggest)
+            self.extra_actions.addWidget(self.suggest)
+            self.extra_actions.addStretch(1)
+        else:
+            self.extra_actions.removeWidget(self.suggest)
+            while self.extra_actions.count():
+                self.extra_actions.takeAt(0)
+            self.note_actions.insertWidget(2, self.suggest)
 
     def show_manual(self, shown):
         self.manual.setVisible(shown)
@@ -274,6 +305,9 @@ class LibraryPanel(QWidget):
         self.source_changed()
         self.load_sources()
         self.refresh()
+        if game is not None and self.store is not None and self.sources.count() == 0 and self.table.rowCount() == 0:
+            self.status.setText(f'ยังไม่มีข้อมูลของ {name} กด “ค้นหาข้อมูลเกมให้” เพื่อหาหน้า Wikipedia '
+                                'แล้วให้โมเดลในเครื่องสรุปเป็นโน้ตร่าง ไม่มีค่าใช้จ่าย และอ่านเฉพาะเมื่อกด')
 
     def load_sources(self):
         self.sources.clear()
@@ -341,6 +375,9 @@ class LibraryPanel(QWidget):
             self.status.setText('ติ๊กยืนยันสิทธิ์ใช้แหล่งข้อมูลก่อนอ่าน')
             return
         model, game, hints = self.model(), self.game_name, self.research_hints()
+        if not model:
+            self.status.setText('ตรวจ Ollama และโมเดลในหน้าตั้งค่าก่อนสรุป')
+            return
         self.start_task(lambda: research_sources(sources, model, game, hints), self.store_research,
                         f'กำลังอ่านและสรุป {len(sources)} แหล่ง…')
 
@@ -358,6 +395,9 @@ class LibraryPanel(QWidget):
             self.status.setText('ติ๊กยืนยันสิทธิ์ใช้แหล่งข้อมูลก่อนค้นหา')
             return
         name, model, hints = self.game_name, self.model(), self.research_hints()
+        if not model:
+            self.status.setText('ตรวจ Ollama และโมเดลในหน้าตั้งค่าก่อนค้นหาและสรุป')
+            return
         self.start_task(lambda: discover_and_research(name, model, name, hints), self.store_discovery,
                         f'กำลังหาหน้า Wikipedia ของ {name} แล้วสรุป…')
 
@@ -433,6 +473,9 @@ class LibraryPanel(QWidget):
             return
         text = self.excerpt.toPlainText()
         model, game, hints = self.model(), self.game_name, tuple(self.profile.get('glossary', {}))
+        if not model:
+            self.status.setText('ตรวจ Ollama และโมเดลในหน้าตั้งค่าก่อนสรุป')
+            return
         self.start_task(lambda: LocalClient().draft_source_notes(model, game, text, hints=hints), self.show_drafts)
 
     def show_drafts(self, drafts):
@@ -454,6 +497,9 @@ class LibraryPanel(QWidget):
             self.status.setText('ยังไม่มีโน้ต อ่านแหล่งข้อมูลหรือเขียนโน้ตก่อน')
             return
         model, game = self.model(), self.game_name
+        if not model:
+            self.status.setText('ตรวจ Ollama และโมเดลในหน้าตั้งค่าก่อนเสนอคำศัพท์')
+            return
         self.start_task(lambda: LocalClient().suggest_terms(model, game, notes), self.choose_terms,
                         'กำลังหาชื่อเฉพาะในโน้ต…')
 
@@ -578,7 +624,8 @@ class LibraryPanel(QWidget):
 
     def update_picked(self, *_):
         visible, checked = len(self.visible_rows()), len(self.checked_rows())
-        self.picked.setText(f'เลือก {checked} จาก {visible}' if visible else 'ยังไม่มีโน้ต')
+        selected = len(self.selected_rows())
+        self.picked.setText(f'เลือก {selected} จาก {visible}' if visible else 'ยังไม่มีโน้ต')
         self.select_all.setChecked(bool(visible) and checked == visible)
 
     def selected_rows(self):
@@ -590,7 +637,11 @@ class LibraryPanel(QWidget):
         self.update_notes(self.store.approve)
 
     def copy_selected(self):
-        row = self.table.currentRow()
+        rows = self.selected_rows()
+        if len(rows) != 1:
+            self.status.setText('เลือกโน้ตหนึ่งรายการเพื่อคัดลอก')
+            return
+        row = rows[0]
         item = self.table.item(row, 0)
         if item is None:
             return
@@ -607,10 +658,11 @@ class LibraryPanel(QWidget):
     def delete_selected(self):
         rows = self.selected_rows()
         if rows and QMessageBox.question(self, 'ลบโน้ต', f'ลบโน้ตที่เลือก {len(rows)} รายการใช่ไหม?') == QMessageBox.StandardButton.Yes:
-            self.update_notes(self.store.delete)
+            self.update_notes(self.store.delete, rows)
 
-    def update_notes(self, operation):
-        rows = self.selected_rows()
+    def update_notes(self, operation, rows=None):
+        if rows is None:
+            rows = self.selected_rows()
         if not rows:
             self.status.setText('ติ๊กโน้ตในตารางก่อน หรือกดเลือกทั้งหมด')
             return

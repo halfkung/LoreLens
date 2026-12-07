@@ -169,9 +169,11 @@ class TestResearchPanel(unittest.TestCase):
         self.panel.table.selectionModel().select(
             self.panel.table.model().index(1, 0),
             self.panel.table.selectionModel().SelectionFlag.Select | self.panel.table.selectionModel().SelectionFlag.Rows)
+        self.assertEqual(self.panel.picked.text(), 'เลือก 2 จาก 3')
         self.panel.approve_selected()
         self.assertEqual(sorted(approved for *_, approved in self.journal.library.notes('aion2')), [0, 1, 1])
         self.panel.table.selectAll()
+        self.assertEqual(self.panel.picked.text(), 'เลือก 3 จาก 3')
         with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
             self.panel.delete_selected()
         self.assertEqual(self.journal.library.notes('aion2'), [])
@@ -196,6 +198,7 @@ class TestResearchPanel(unittest.TestCase):
         table.item(dark, 0).setCheckState(Qt.CheckState.Checked)
         self.assertEqual(self.panel.picked.text(), 'เลือก 1 จาก 3')
         table.selectRow(bright)
+        self.assertEqual(self.panel.picked.text(), 'เลือก 1 จาก 3')
         self.panel.approve_selected()  # ticks win over the highlighted row
         self.assertEqual(approved(), {'Elysea is bright.': 0, 'Asmodae is dark.': 1, 'Atreia is split.': 0})
         bright, dark, split = row('Elysea is bright.'), row('Asmodae is dark.'), row('Atreia is split.')
@@ -204,6 +207,7 @@ class TestResearchPanel(unittest.TestCase):
         self.panel.show_filter.setCurrentIndex(2)  # approved only: hidden ticked drafts are dropped
         self.assertEqual(self.panel.visible_rows(), [dark])
         self.assertEqual(self.panel.checked_rows(), [])
+        self.assertEqual(self.panel.picked.text(), 'เลือก 0 จาก 1')
         self.panel.select_all.click()
         self.assertEqual(self.panel.checked_rows(), [dark])
         self.assertTrue(self.panel.select_all.isChecked())

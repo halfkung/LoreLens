@@ -56,7 +56,7 @@ For the desktop workflow, edit the game glossary, translate, and check that the 
 ## Library and Windows release checks
 
 1. Add a second game. Save a short introductory note as a draft and verify it stays out of translation context. Approve it, restart the app and verify it is retrieved only for that game. Exercise URL validation with mocked robots, redirects and private addresses before pointing the app at a permitted public source.
-2. In Settings, select a startup game and model, check local Ollama and reopen the app. Move the window between Windows displays with different scaling and check that every page and its controls fit. At 1160×780 the live page needs no scrolling; at the 740×600 minimum the page columns stack vertically.
+2. In Settings, choose a model, tick **เปิดเกมล่าสุดให้เลยเมื่อเปิด LoreLens**, check local Ollama and reopen the app: the game used last opens. Untick it and reopen: no game is selected. Move the window between Windows displays with different scaling and check that every page and its controls fit. At 1160×780 the live page needs no scrolling; at the 740×600 minimum the page columns stack vertically.
 3. Build with `python -m lorelens.package` and inspect the ZIP. Extract it to a new folder and test the documented launcher with Python 3.12 and the pinned dependencies. Keep the SQLite test data isolated from personal data.
 
 ### First-run setup checks

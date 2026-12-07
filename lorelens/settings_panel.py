@@ -25,6 +25,8 @@ def set_model_choices(combo, available, preferred):
 
 class SettingsDialog(QDialog):
     models_found = Signal(list)
+    checking_models = Signal()
+    model_check_failed = Signal(str)
 
     def __init__(self, journal, profiles, current, parent, installed_models=None, ollama=None):
         super().__init__(parent)
@@ -35,16 +37,18 @@ class SettingsDialog(QDialog):
         self.ollama = ollama
         layout = QVBoxLayout(self)
         choices = QFormLayout()
-        self.game = QComboBox()
-        self.game.addItem('ยังไม่ได้เลือกเกม', '')
-        for identifier, profile in profiles.items():
-            self.game.addItem(profile['name'], identifier)
-        self.game.setCurrentIndex(max(0, self.game.findData(current['game'])))
+        self.game_id = current.get('game', '')
         self.model = QComboBox()
         set_model_choices(self.model, installed_models, current['model'])
-        choices.addRow('เกมเมื่อเปิดแอป', self.game)
         choices.addRow('โมเดลเมื่อเปิดแอป', self.model)
         layout.addLayout(choices)
+        name = profiles.get(self.game_id, {}).get('name', '')
+        self.reopen_game = QCheckBox(f'เปิดเกมล่าสุด ({name}) ให้เลยเมื่อเปิด LoreLens' if name
+                                     else 'เปิดเกมล่าสุดให้เลยเมื่อเปิด LoreLens')
+        self.reopen_game.setToolTip('ปิดไว้: เปิดแอปแล้วเลือกเกมเองทุกครั้ง '
+                                    'เปิดไว้: จำเกมที่ใช้ล่าสุดและเปิดให้เลยถ้าเกมนั้นยังอยู่ในรายการ')
+        self.reopen_game.setChecked(current.get('reopen_game', '0') == '1')
+        layout.addWidget(self.reopen_game)
         self.auto_start = QCheckBox('เปิด Ollama และโหลดโมเดลให้พร้อมเมื่อเปิด LoreLens')
         self.auto_start.setToolTip('ถ้า Ollama ยังไม่ได้เปิด LoreLens จะเปิด Ollama ที่ติดตั้งในเครื่องให้ '
                                    'และปิดให้เมื่อปิด LoreLens ไม่ดาวน์โหลดหรือติดตั้งอะไรเพิ่ม')
@@ -84,7 +88,8 @@ class SettingsDialog(QDialog):
             if ollama is not None:
                 ollama.ensure()
             return LocalClient().models()
-        self.start_task(check, self.show_models, 'กำลังตรวจโมเดลที่ติดตั้ง…')
+        self.checking_models.emit()
+        self.start_task(check, self.show_models, 'กำลังตรวจโมเดลที่ติดตั้ง…', self.model_check_failed.emit)
 
     def save_backup(self):
         suggested = f'LoreLens-backup-{date.today().isoformat()}.sqlite3'
@@ -94,7 +99,7 @@ class SettingsDialog(QDialog):
             return
         self.start_task(lambda: backup_database(self.journal.path, path), self.show_backup, 'กำลังสำรองข้อมูล…')
 
-    def start_task(self, operation, on_ready, message):
+    def start_task(self, operation, on_ready, message, on_error=None):
         self.check.setEnabled(False)
         self.backup_button.setEnabled(False)
         self.buttons.setEnabled(False)
@@ -102,6 +107,8 @@ class SettingsDialog(QDialog):
         self.worker = BackgroundTask(operation, self)
         self.worker.ready.connect(on_ready)
         self.worker.failed.connect(self.show_error)
+        if on_error is not None:
+            self.worker.failed.connect(on_error)
         self.worker.finished.connect(self.finish)
         self.worker.start()
 
@@ -131,7 +138,9 @@ class SettingsDialog(QDialog):
         if self.journal is None or self.worker is not None or not self.model.currentText():
             return
         try:
-            self.journal.save_preferences({'game': self.game.currentData(), 'model': self.model.currentText(),
+            reopen = self.reopen_game.isChecked()
+            self.journal.save_preferences({'game': self.game_id if reopen else '', 'model': self.model.currentText(),
+                                           'reopen_game': '1' if reopen else '0',
                                            'ollama_start': '1' if self.auto_start.isChecked() else '0'})
         except sqlite3.Error as error:
             self.show_error(str(error))
