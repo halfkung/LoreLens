@@ -160,6 +160,46 @@ class TestWindow(unittest.TestCase):
                     text = stop.text() if hasattr(stop, 'text') and callable(stop.text) else ''
                     self.assertTrue(text or stop.accessibleName() or stop.objectName(), type(stop).__name__)
 
+    def test_a_profile_for_an_uninstalled_game_can_be_deleted_from_the_picker(self):
+        journal = self.window.journal
+        ember = journal.library.add_game('Ember Roads')
+        journal.library.add_notes(ember, ['Ember note'], '', '2026-12-07')
+        journal.save_preferences({f'manual_game:{ember}': '1'})
+        journal.set_game_executable(ember, 'ember.exe')
+        self.scan.return_value = []
+        window = Window()
+        self.addCleanup(window.close)
+        window.game.setCurrentIndex(window.game.findData(ember))
+        self.assertEqual(window.watcher.games, {'ember.exe': ember})
+
+        def pick(name, *, remove):
+            def run(dialog):
+                rows = {dialog.games.item(row).data(Qt.ItemDataRole.UserRole): row for row in range(dialog.games.count())}
+                dialog.games.setCurrentRow(rows[name])
+                self.assertEqual(dialog.remove_profile.isEnabled(), name != 'AION 2', 'built-in profiles stay')
+                if remove:
+                    dialog.remove_profile.click()
+                return dialog.result()
+            return run
+
+        with patch('lorelens.game_picker.find_installed_games', return_value=[]),              patch.object(GamePicker, 'exec', pick('AION 2', remove=False)):
+            window.create_game()
+        with patch('lorelens.game_picker.find_installed_games', return_value=[]),              patch.object(GamePicker, 'exec', pick('Ember Roads', remove=True)),              patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.No):
+            window.create_game()
+        self.assertIn(ember, window.profiles, 'answering No keeps everything')
+        with patch('lorelens.game_picker.find_installed_games', return_value=[]),              patch.object(GamePicker, 'exec', pick('Ember Roads', remove=True)),              patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes) as ask:
+            window.create_game()
+        self.assertIn('โน้ต 1 รายการ', ask.call_args.args[2])
+        self.assertIsNone(window.profile)
+        self.assertNotIn(ember, window.profiles)
+        self.assertEqual(window.game.findData(ember), -1)
+        self.assertEqual(window.watcher.games, {})
+        self.assertEqual(journal.library.games(), [])
+        self.assertEqual(journal.library.notes(ember), [])
+        again = Window()
+        self.addCleanup(again.close)
+        self.assertNotIn(ember, again.profiles)
+
     def test_refresh_clears_library_and_manual_profile_can_be_reopened(self):
         ember = self.window.journal.library.add_game('Ember Roads')
         self.scan.return_value = [InstalledGame('Ember Roads', 'Epic')]

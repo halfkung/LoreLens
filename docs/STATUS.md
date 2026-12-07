@@ -22,6 +22,10 @@ The model itself took about 0.6 s for both calls when the GPU was free; the dela
 
 Not measured yet: GPU contention with a real game (the likely cause of slow translations during play), text that types out or fades in under real capture, AION 2 itself, and Alt+Tab, pause, stop and closing the game after these changes (the existing automated tests for them pass).
 
+**Deleting a game profile.** A profile added for a game that was later uninstalled stayed in **เลือกเกม…** with no way to remove it. The picker now marks such profiles “ไม่พบจาก Steam/Epic” and has **ลบโปรไฟล์…** for profiles the user added (not the built-in AION 2). After a confirmation that states the note count, `Journal.delete_game` removes, in one transaction, the game row, its notes and search index rows, glossary, sources, subtitle and live areas, live consent, caption position, linked program, manual flag and a startup choice pointing at it; other games' data is unchanged (tested with two other games including AION 2). The game's own files are never touched.
+
+**Build v0.9.3** (adds profile deletion). Built `dist/LoreLens-Setup-0.9.3.exe` (85 MB). The same checks as 0.9.2 passed: quiet install into a temporary folder, upgrade over it, launch with temporary data (window open after 8 s), quiet uninstall removing program, shortcut and registry entry while keeping the data; `install.json` and the registry reported 0.9.3.
+
 **Build v0.9.2.** Built `dist/LoreLens-Setup-0.9.2.exe` (85 MB) with `packaging/build_exe.py`. A quiet install into a temporary folder (own shortcut folder and registry name), an upgrade over it, a launch with temporary data (window `LoreLens` open after 8 s, journal created) and the quiet uninstaller all succeeded; `install.json` and the registry entry reported 0.9.2, and uninstall removed the program, shortcut and registry entry while keeping the data.
 
 ## UX phase 2 · First setup, glossary access and narrow windows (in progress)

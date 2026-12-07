@@ -704,13 +704,18 @@ class Window(QWidget):
     def create_game(self):
         if not self.add_game.isEnabled():
             return
+        removable = [profile['name'] for identifier, profile in self.profiles.items()
+                     if identifier not in self.builtin_games] if self.journal is not None else []
         picker = GamePicker(self, [profile['name'] for profile in self.profiles.values()],
-                            game_selected=self.profile is not None)
+                            game_selected=self.profile is not None, removable=removable)
         accepted = picker.exec() == QDialog.DialogCode.Accepted
         name = game_name(picker.selected_name)
         installed = picker.installed_games
         manual = not picker.selected_installed
         picker.deleteLater()
+        if accepted and picker.remove_name:
+            self.remove_game_profile(picker.remove_name, installed)
+            return
         if accepted and picker.clear_selection:
             self.refresh_game_choices(installed, '')
             return
@@ -739,6 +744,39 @@ class Window(QWidget):
         if new_game and self.journal is not None and self.game.currentData() == identifier:
             # No question box: the player can translate right away. Looking up the game stays one click away.
             self.status.setText(f'เพิ่ม {name} แล้ว แปลได้เลย · หาข้อมูลพื้นหลังของเกมได้ที่หน้าคลังข้อมูลเกม')
+
+    def remove_game_profile(self, name, installed):
+        identifier = next((key for key, profile in self.profiles.items()
+                           if profile['name'].casefold() == name.casefold() and key not in self.builtin_games), None)
+        if identifier is None or self.journal is None:
+            return
+        try:
+            notes = len(self.journal.library.notes(identifier))
+        except sqlite3.Error as error:
+            QMessageBox.warning(self, 'ลบโปรไฟล์ไม่สำเร็จ', str(error))
+            return
+        answer = QMessageBox.question(
+            self, 'ลบโปรไฟล์เกม',
+            f'ลบโปรไฟล์ {name} ออกจาก LoreLens ใช่ไหม?\n\nจะลบโน้ต {notes} รายการ คำศัพท์เกม แหล่งข้อมูล บริเวณซับ '
+            'การยืนยันแปลสด ตำแหน่งซับไทย และโปรแกรมที่ผูกไว้ของเกมนี้ ย้อนกลับไม่ได้ '
+            'ถ้าอยากเก็บไว้ก่อน ให้สำรองข้อมูลในหน้าตั้งค่า\n\nไม่แตะไฟล์ของเกม ถ้าเกมยังติดตั้งอยู่ จะยังเลือกเกมนี้ได้ใหม่',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if self.game.currentData() == identifier:
+            self.refresh_game_choices(installed, '')
+            if self.profile is not None:  # kept an unsaved note draft
+                return
+        try:
+            self.journal.delete_game(identifier)
+        except sqlite3.Error as error:
+            QMessageBox.warning(self, 'ลบโปรไฟล์ไม่สำเร็จ', str(error))
+            return
+        del self.profiles[identifier]
+        self.manual_games.discard(identifier)
+        self.load_game_executables()
+        self.refresh_game_choices(installed, self.game.currentData() or '')
+        self.status.setText(f'ลบโปรไฟล์ {name} แล้ว')
 
     def select_game(self):
         identifier = self.game.currentData()

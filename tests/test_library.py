@@ -103,3 +103,38 @@ class TestLibrary(unittest.TestCase):
                 system, user = [value['content'] for value in chat.call_args.args[0]['messages']]
                 self.assertNotIn('approved_reference', user)
                 self.assertEqual(reopened.library.relevant('aion2', 'Aion tower'), [])
+
+
+class TestDeleteGame(unittest.TestCase):
+    def test_deleting_a_game_removes_only_its_own_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            journal = Journal(Path(directory) / 'journal.sqlite3')
+            gone, kept = journal.library.add_game('Ember Roads'), journal.library.add_game('Sky Harbor')
+            for game in (gone, kept, 'aion2'):
+                journal.library.add_notes(game, [f'{game} note about the bridge'], 'https://example.com/', '2026-12-07')
+                journal.set_glossary(game, {'Ember': 'Ember'})
+                journal.set_game_sources(game, ['https://example.com/'])
+                journal.set_subtitle_region(game, (0.1, 0.7, 0.9, 0.9))
+                journal.set_live_region(game, 'screen', (0.1, 0.7, 0.9, 0.9))
+                journal.set_live_consent(game, 2, '2026-12-07')
+                journal.set_game_executable(game, f'{game[:8]}.exe')
+                journal.save_preferences({f'manual_game:{game}': '1'})
+            journal.save_preferences({'game': gone, 'reopen_game': '1', 'model': 'gemma4:e2b'})
+            journal.delete_game(gone)
+            preferences = journal.preferences()
+            self.assertFalse([name for name in preferences if name.endswith(gone)])
+            self.assertNotIn('game', preferences, 'the startup choice pointed at the deleted game')
+            self.assertEqual((preferences['reopen_game'], preferences['model']), ('1', 'gemma4:e2b'))
+            self.assertEqual([name for _, name in journal.library.games()], ['Sky Harbor'])
+            self.assertEqual(journal.library.notes(gone), [])
+            self.assertEqual(journal.glossary(gone, {}), {})
+            self.assertEqual(journal.library.relevant(gone, 'bridge'), [])
+            self.assertIsNone(journal.live_region(gone))
+            for game in (kept, 'aion2'):
+                with self.subTest(game=game):
+                    self.assertEqual(len(journal.library.notes(game)), 1)
+                    self.assertEqual(journal.glossary(game, {}), {'Ember': 'Ember'})
+                    self.assertEqual(journal.game_sources(game), ['https://example.com/'])
+                    self.assertIsNotNone(journal.subtitle_region(game))
+                    self.assertIsNotNone(journal.live_consent(game))
+                    self.assertIn(game, journal.game_executables().values())

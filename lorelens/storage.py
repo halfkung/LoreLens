@@ -37,6 +37,19 @@ class Journal:
         with self._connect() as connection:
             return dict(connection.execute('SELECT name, value FROM preferences'))
 
+    def delete_game(self, game):
+        """Remove a game profile and everything LoreLens keeps for it: notes, glossary, sources, subtitle areas,
+        live consent, caption position, linked program and the startup choice. The game's own files are untouched."""
+        with self._connect() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            connection.execute('DELETE FROM knowledge WHERE game=?', (game,))
+            connection.execute('DELETE FROM knowledge_revision WHERE game=?', (game,))
+            connection.execute('DELETE FROM glossary WHERE game=?', (game,))
+            connection.execute('''DELETE FROM preferences
+                WHERE instr(name, ':') > 0 AND substr(name, instr(name, ':') + 1) = ?''', (game,))
+            connection.execute("DELETE FROM preferences WHERE name='game' AND value=?", (game,))
+            connection.execute('DELETE FROM games WHERE id=?', (game,))
+
     def save_preferences(self, values):
         with self._connect() as connection:
             connection.executemany('''INSERT INTO preferences(name, value) VALUES (?, ?)
