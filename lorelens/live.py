@@ -4,6 +4,7 @@ Only the pixels of the chosen area are read, through the standard desktop captur
 screen sharing uses). Nothing touches the game process, its memory, files, network traffic or input. Captured
 frames stay in memory and are never written to disk.
 """
+import math
 import time
 
 from PIL import Image, ImageChops, ImageFilter
@@ -27,6 +28,13 @@ MIN_PIXELS = 12
 # back-off for repeated reads, and the old Thai caption is taken down at once instead of staying over new text.
 CLEAR_CHANGE = 0.8
 TYPING_REACH = 8  # device pixels; see caption_growing
+# Moving cutscene scenery keeps changing the mask a little, so the same line was read again and again: in an
+# AION 2 session 60 of 117 image reads found a line already shown. Each one loads the GPU the game is using and
+# makes a new line wait for it. Once the model has confirmed a line over scenery that moved this much, a change
+# must exceed it by NOISE_MARGIN to be read again. Changes of NOISE_CAP or more are always read, well below the
+# 1.27 measured between different lines.
+NOISE_MARGIN = 1.25
+NOISE_CAP = 0.5
 
 
 def screen_named(name):
@@ -98,6 +106,13 @@ def change_ratio(first, second):
     return ImageChops.difference(first, second).histogram()[255] / largest
 
 
+def mask_ratio(first, second):
+    """change_ratio, or infinity when one side is missing or the sizes differ."""
+    if first is None or second is None or first.size != second.size:
+        return float('inf')
+    return change_ratio(first, second)
+
+
 def clearly_new(first, second):
     """True when the subtitle is certainly another one, not the same line over moving scenery."""
     if first is None or second is None or first.size != second.size:
@@ -144,6 +159,7 @@ class LiveSession(QObject):
     """
     shown = Signal(object, float, bool)
     cleared = Signal()
+    superseded = Signal()  # a new line is on screen: keep the old Thai caption, dimmed, until its translation
     status = Signal(str)
     busy = Signal(bool)
     auto_changed = Signal(bool)
@@ -193,6 +209,8 @@ class LiveSession(QObject):
         self.last_fingerprint = None
         self.shown_source = None
         self.dropped = False
+        self.noise = 0.0  # largest change the model confirmed as the same line (scenery moving behind it)
+        self.pending_ratio = 0.0
         self.errors = 0
         self.dark_ticks = 0
 
@@ -348,6 +366,11 @@ class LiveSession(QObject):
             return
         now = time.monotonic()
         new_line = clearly_new(self.reference, mask)
+        ratio = mask_ratio(self.reference, mask)
+        if not new_line and ratio < min(self.noise * NOISE_MARGIN, NOISE_CAP):
+            # No more change than the scenery already made behind a line the model confirmed.
+            self.candidate = None
+            return
         if new_line and not self.dropped:
             # Checked on every look: scenery may have started the wait before the new line appeared.
             self.drop_old_caption()
@@ -375,6 +398,7 @@ class LiveSession(QObject):
             self.last_result = None
             self.last_fingerprint = None
             self.shown_source = None
+            self.noise = 0.0
             self.cleared.emit()
             return
         if self.worker is None and not new_line and (now - self.last_request) * 1000 < self.gap_ms:
@@ -387,10 +411,11 @@ class LiveSession(QObject):
             # then), it is for the text still on screen, and scenery moving behind it used to throw away result
             # after result. The latest look is read once it returns; the same line read again is not shown twice.
             self.pending = image
+            self.pending_ratio = ratio
             return
         self.generation += 1
         data = render_screenshot(image)
-        self.submit(data, caption_fingerprint(data))
+        self.submit(data, caption_fingerprint(data), ratio)
 
     def drop_old_caption(self):
         """A different subtitle is on screen: the Thai caption and any translation in flight belong to the old one."""
@@ -398,10 +423,11 @@ class LiveSession(QObject):
         self.pending = None
         self.shown_source = None
         self.gap_ms = self.min_gap_ms
+        self.noise = 0.0
         self.dropped = True
-        self.cleared.emit()
+        self.superseded.emit()
 
-    def submit(self, data, fingerprint):
+    def submit(self, data, fingerprint, ratio=0.0):
         try:
             job = self.make_job(data, self.recent.snapshot())
         except (ValueError, OSError, RuntimeError) as error:
@@ -411,14 +437,14 @@ class LiveSession(QObject):
         started = time.monotonic()
         self.last_request = started
         self.worker = BackgroundTask(job, self)
-        self.worker.ready.connect(lambda result: self.finish(result, started, fingerprint, generation))
+        self.worker.ready.connect(lambda result: self.finish(result, started, fingerprint, generation, ratio))
         self.worker.failed.connect(lambda message: self.fail(message, generation))
         self.worker.connection_failed.connect(lambda message: self.report_connection_failure(message, generation))
         self.worker.finished.connect(self.worker_finished)
         self.busy.emit(True)
         self.worker.start()
 
-    def finish(self, result, started, fingerprint, generation):
+    def finish(self, result, started, fingerprint, generation, ratio=0.0):
         if generation != self.generation or self.paused or not self.can_capture():
             return
         self.errors = 0
@@ -427,6 +453,7 @@ class LiveSession(QObject):
             self.last_result = None
             self.last_fingerprint = None
             self.shown_source = None
+            self.noise = 0.0
             self.cleared.emit()
             self.status.emit(f'ไม่พบซับในบริเวณที่เลือก · {seconds:.1f} วินาที')
             return
@@ -434,10 +461,14 @@ class LiveSession(QObject):
         self.last_fingerprint = fingerprint
         source = normalized(result.source)
         if source and source == self.shown_source:
-            # The background moved but the line is the same: keep the caption and look less often.
+            # The background moved but the line is the same: keep the caption, look less often, and learn how
+            # much this scenery moves so the same amount does not send the line again.
             self.gap_ms = min(max(self.gap_ms, 400) * 2, self.max_gap_ms)
+            if math.isfinite(ratio):
+                self.noise = max(self.noise, ratio)
             return
         self.gap_ms = self.min_gap_ms
+        self.noise = 0.0
         self.shown_source = source
         last = self.recent.snapshot()[-1:]
         if not last or normalized(last[0]['source']) != source:  # shown again after a flash: not a new line
@@ -469,4 +500,4 @@ class LiveSession(QObject):
             self.candidate = None
             self.dropped = False
             data = render_screenshot(image)
-            self.submit(data, caption_fingerprint(data))
+            self.submit(data, caption_fingerprint(data), self.pending_ratio)

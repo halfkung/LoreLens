@@ -487,6 +487,7 @@ class LivePanel(QWidget):
 
         self.session.shown.connect(self.show_result)
         self.session.cleared.connect(self.clear_caption)
+        self.session.superseded.connect(self.overlay.dim_caption)
         self.session.status.connect(self.status.setText)
         self.session.auto_changed.connect(self.auto_changed)
         self.session.running_changed.connect(self.refresh)

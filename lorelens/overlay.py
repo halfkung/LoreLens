@@ -6,7 +6,7 @@ through to the game unless the user is moving it.
 import ctypes
 import sys
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtCore import QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 WDA_EXCLUDEFROMCAPTURE = 0x11
@@ -77,12 +77,19 @@ class CaptionOverlay(QWidget):
         self.drag_offset = None
         self.excluded = False
         self.text = ''
+        self.dimmed = False
+        # A dimmed caption belongs to the previous line. It stays so the player can finish reading, but not for
+        # long if the new line's translation does not come.
+        self.dim_timer = QTimer(self)
+        self.dim_timer.setSingleShot(True)
+        self.dim_timer.timeout.connect(self.clear_caption)
         self.apply_style()
 
     def apply_style(self):
-        border = '#e0b85a' if self.adjusting else '#748ba8'
+        border = '#e0b85a' if self.adjusting else '#4a5568' if self.dimmed else '#748ba8'
+        background, color = ('rgba(16, 22, 34, 150)', '#8f9bb0') if self.dimmed else ('rgba(16, 22, 34, 215)', 'white')
         self.label.setStyleSheet(
-            f'background: rgba(16, 22, 34, 215); color: white; font: 600 {FONT_SIZES[self.size_name]}px "Segoe UI";'
+            f'background: {background}; color: {color}; font: 600 {FONT_SIZES[self.size_name]}px "Segoe UI";'
             f'padding: 8px 18px; border: 1px solid {border}; border-radius: 8px;')
 
     def set_target(self, screen_rect, area, position=None, size_name='medium'):
@@ -110,6 +117,7 @@ class CaptionOverlay(QWidget):
 
     def show_caption(self, text):
         self.text = text
+        self.set_dimmed(False)
         if self.adjusting:
             return
         self.label.setText(text)
@@ -122,7 +130,22 @@ class CaptionOverlay(QWidget):
         if not self.excluded:
             self.excluded = exclude_from_capture(self)
 
+    def dim_caption(self, keep_ms=6000):
+        """A new line is being translated: keep the previous caption, dimmed, so it can still be read."""
+        if not self.text:
+            return
+        self.set_dimmed(True)
+        self.dim_timer.start(keep_ms)
+
+    def set_dimmed(self, dimmed):
+        if not dimmed:
+            self.dim_timer.stop()
+        if dimmed != self.dimmed:
+            self.dimmed = dimmed
+            self.apply_style()
+
     def clear_caption(self):
+        self.set_dimmed(False)
         self.text = ''
         if not self.adjusting:
             self.hide()

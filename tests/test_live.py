@@ -13,7 +13,7 @@ from PySide6.QtCore import QRect, QSize
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
 
-from lorelens.core import LocalClient, TranslationResult, load_profile
+from lorelens.core import LocalClient, TranslationResult, load_profile, render_screenshot
 from lorelens.hotkeys import MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, GlobalHotkeys, native_hotkey
 from lorelens.live import LiveSession, caption_changed, caption_growing, caption_mask, looks_black
 from lorelens.overlay import caption_geometry, position_fraction
@@ -135,7 +135,8 @@ class TestLiveSession(unittest.TestCase):
         session.tick_ms = 10
         session.max_wait_ms = 60
         session.min_gap_ms = 0
-        self.shown, self.cleared, self.statuses = [], [], []
+        self.shown, self.cleared, self.statuses, self.superseded = [], [], [], []
+        session.superseded.connect(lambda: self.superseded.append(True))
         session.shown.connect(lambda result, seconds, reused: self.shown.append((result.translation, reused)))
         session.cleared.connect(lambda: self.cleared.append(True))
         session.status.connect(self.statuses.append)
@@ -190,7 +191,7 @@ class TestLiveSession(unittest.TestCase):
         self.assertEqual(len(session.recent), 1)
         self.assertGreater(session.gap_ms, session.min_gap_ms)
 
-    def test_a_clearly_new_line_takes_the_old_caption_down_at_once(self):
+    def test_a_clearly_new_line_dims_the_old_caption_at_once_and_discards_its_late_result(self):
         release = threading.Event()
         second = 'Then we march for Pandaemonium.'
         frames = [scene(LINE)] * 2 + [scene(second)] * 30
@@ -201,7 +202,8 @@ class TestLiveSession(unittest.TestCase):
         session.translate_now()
         self.wait_for(lambda: len(self.calls) == 1)
         session.set_auto(True)
-        self.wait_for(lambda: bool(self.cleared))  # old caption down before the new line is translated
+        self.wait_for(lambda: bool(self.superseded))  # old caption dimmed before the new line is translated
+        self.assertEqual(self.cleared, [], 'kept, dimmed, so the player can finish reading it')
         release.set()
         self.wait_for(lambda: len(self.calls) == 2 and session.worker is None and self.shown)
         self.assertEqual([text for text, _ in self.shown], ['บรรทัดสอง'], 'the late first line is never shown')
@@ -222,6 +224,26 @@ class TestLiveSession(unittest.TestCase):
         self.assertEqual([text for text, _ in self.shown], ['บรรทัดแรก'], 'the first result is shown, once')
         self.assertEqual(self.cleared, [])
         self.assertEqual(len(session.recent), 1)
+
+    def test_scenery_the_model_confirmed_as_the_same_line_is_not_read_again(self):
+        # In an AION 2 cutscene 60 of 117 image reads found a line already shown, because the scenery moved.
+        same, moved, second = scene(LINE), scene(LINE.replace('dawn', 'dawm')), scene('Then we march for Pandaemonium.')
+        frames = [same] + [moved] * 30 + [same] * 30 + [second] * 30
+        results = [TranslationResult(LINE, 'หนึ่ง'), TranslationResult(LINE, 'หนึ่ง อ่านซ้ำ'),
+                   TranslationResult('Then we march for Pandaemonium.', 'สอง')]
+        session, screen = self.make(frames, results)
+        session.max_gap_ms = 0  # without the back-off, only what was learned keeps the line from being sent
+        session.start()
+        session.translate_now()
+        self.wait_for(lambda: session.worker is None and self.shown)
+        session.set_auto(True)
+        self.wait_for(lambda: len(self.calls) == 2 and session.worker is None)
+        self.assertGreater(session.noise, 0, 'the change the model confirmed as the same line is learned')
+        self.wait_for(lambda: len(self.shown) == 2 and session.worker is None, timeout=8)
+        self.assertEqual(len(self.calls), 3, 'the same amount of movement was not sent again; the new line was')
+        self.assertEqual(self.calls[2], render_screenshot(second), 'the third read is the new line')
+        self.assertEqual([text for text, _ in self.shown], ['หนึ่ง', 'สอง'])
+        self.assertEqual(session.noise, 0, 'a new line starts learning again')
 
     def test_the_same_line_after_a_scene_flash_is_shown_again_without_repeating_context(self):
         session, _ = self.make([scene(LINE)], [TranslationResult(LINE, 'บรรทัดแรก'), TranslationResult(LINE, 'บรรทัดแรก')])
@@ -360,6 +382,34 @@ class TestLiveStorage(unittest.TestCase):
         self.assertIsNone(self.journal.live_consent('aion2'))
         self.assertEqual(self.journal.overlay_settings('aion2'), {'position': None, 'size': 'medium'})
         self.assertEqual(self.journal.hotkeys(), {})
+
+
+class TestOverlayDimming(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_the_previous_caption_stays_dimmed_until_the_next_or_a_timeout(self):
+        from lorelens.overlay import CaptionOverlay
+        overlay = CaptionOverlay()
+        self.addCleanup(overlay.deleteLater)
+        overlay.set_target(QRect(0, 0, 1920, 1080), QRect(200, 800, 1500, 150))
+        overlay.dim_caption()
+        self.assertFalse(overlay.dimmed, 'nothing to dim')
+        overlay.show_caption('บรรทัดแรก')
+        bright = overlay.label.styleSheet()
+        overlay.dim_caption()
+        self.assertTrue(overlay.dimmed and overlay.isVisible())
+        self.assertEqual(overlay.label.text(), 'บรรทัดแรก')
+        self.assertNotEqual(overlay.label.styleSheet(), bright)
+        overlay.show_caption('บรรทัดสอง')
+        self.assertFalse(overlay.dimmed)
+        self.assertEqual(overlay.label.styleSheet(), bright)
+        overlay.dim_caption(keep_ms=30)
+        QTest.qWait(80)
+        self.assertFalse(overlay.isVisible(), 'a dimmed line does not stay when no translation follows')
+        self.assertEqual(overlay.text, '')
 
 
 class TestOverlayPlacement(unittest.TestCase):
