@@ -386,6 +386,7 @@ class Window(QWidget):
         self.game.activated.connect(self.remember_choice)
         self.model.currentIndexChanged.connect(lambda: self.live_page.refresh())
         self.reopen_game = preferences.get('reopen_game') == '1'
+        self.apply_diagnostics(preferences.get('live_diagnostics') == '1')
         self.refresh_game_choices(find_installed_games(), preferences.get('game', '') if self.reopen_game else '')
         QShortcut(QKeySequence('Ctrl+O'), self.translator, activated=self.choose.click)
         QShortcut(QKeySequence('Ctrl+Return'), self.translator, activated=self.go.click)
@@ -535,6 +536,9 @@ class Window(QWidget):
         self.rehearsal_dialog.open()
         self.rehearsal_dialog.restart()
 
+    def apply_diagnostics(self, enabled):
+        self.live_page.set_diagnostics(journal_path().parent / 'live-diagnostics.jsonl' if enabled else None)
+
     def finish_rehearsal(self):
         self.rehearsal_dialog.deleteLater()
         self.rehearsal_dialog = None
@@ -555,6 +559,7 @@ class Window(QWidget):
         dialog.model_check_failed.connect(self.model_check_failed)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.reopen_game = dialog.reopen_game.isChecked()
+            self.apply_diagnostics(dialog.diagnostics.isChecked())
             self.status.setText('บันทึกการตั้งค่าแล้ว จะใช้ตอนเปิดแอปครั้งถัดไป')
         dialog.deleteLater()
 

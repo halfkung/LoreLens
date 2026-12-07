@@ -406,6 +406,33 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(self.window.journal.preferences()['ollama_start'], '1')
         dialog.deleteLater()
 
+    def test_live_diagnostics_are_off_by_default_and_follow_the_setting(self):
+        from lorelens.live import DiagnosticsLog
+        window = self.window
+        self.assertIsNone(window.live_page.session.trace)
+
+        def accept(dialog):
+            self.assertFalse(dialog.diagnostics.isChecked())
+            dialog.diagnostics.setChecked(True)
+            dialog.accept()
+            return QDialog.DialogCode.Accepted
+        with patch.object(SettingsDialog, 'exec', accept):
+            window.open_settings()
+        self.assertEqual(window.journal.preferences()['live_diagnostics'], '1')
+        self.assertIsInstance(window.live_page.session.trace, DiagnosticsLog)
+        self.assertEqual(window.live_page.session.trace.path.name, 'live-diagnostics.jsonl')
+        again = Window()
+        self.addCleanup(again.close)
+        self.assertIsInstance(again.live_page.session.trace, DiagnosticsLog, 'kept on restart')
+
+        def turn_off(dialog):
+            dialog.diagnostics.setChecked(False)
+            dialog.accept()
+            return QDialog.DialogCode.Accepted
+        with patch.object(SettingsDialog, 'exec', turn_off):
+            window.open_settings()
+        self.assertIsNone(window.live_page.session.trace)
+
     def test_settings_keeps_only_installed_models_after_check(self):
         dialog = SettingsDialog(self.window.journal, self.window.profiles,
                                 {'game': 'aion2', 'model': 'gemma4:e2b'}, self.window)

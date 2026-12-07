@@ -15,7 +15,7 @@ from .appearance import card, keycap, page_header, set_state, step_marker
 from .core import LocalClient
 from .game_watch import foreground_exe, restore_foreground, visible_windows
 from .hotkeys import DEFAULT_HOTKEYS, HOTKEY_NAMES, GlobalHotkeys, native_hotkey
-from .live import LiveSession, global_area, grab_area, screen_area, screen_named
+from .live import DiagnosticsLog, LiveSession, global_area, grab_area, screen_area, screen_named
 from .overlay import FONT_SIZES, CaptionOverlay
 from .quick_bar import QuickBar
 from .screen_picker import pick_screen_region
@@ -1103,7 +1103,14 @@ class LivePanel(QWidget):
     def busy(self):
         return self.session.active()
 
+    def set_diagnostics(self, path):
+        """path: where to write the numbers-only live log, or None to stop writing it."""
+        if isinstance(self.session.trace, DiagnosticsLog):
+            self.session.trace.close()
+        self.session.trace = DiagnosticsLog(path) if path else None
+
     def shutdown(self):
+        self.set_diagnostics(None)
         self.stop()
         self.hotkeys.close()
         self.overlay.close()

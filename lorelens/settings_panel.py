@@ -54,6 +54,12 @@ class SettingsDialog(QDialog):
                                    'และปิดให้เมื่อปิด LoreLens ไม่ดาวน์โหลดหรือติดตั้งอะไรเพิ่ม')
         self.auto_start.setChecked(current.get('ollama_start', '1') != '0')
         layout.addWidget(self.auto_start)
+        self.diagnostics = QCheckBox('บันทึกตัวเลขวิเคราะห์แปลสด (ช่วยปรับความเร็ว)')
+        self.diagnostics.setToolTip('บันทึกเฉพาะตัวเลข เช่น เวลาจับภาพ เวลาโมเดล และการตัดสินใจอ่านหรือข้าม '
+                                    'ไม่เก็บภาพหรือข้อความในเกม ไฟล์ live-diagnostics.jsonl อยู่ในโฟลเดอร์ข้อมูล LoreLens '
+                                    'ในเครื่องเท่านั้น ลบได้ตลอด')
+        self.diagnostics.setChecked(current.get('live_diagnostics', '0') == '1')
+        layout.addWidget(self.diagnostics)
         self.check = QPushButton('ตรวจ Ollama ในเครื่อง')
         self.check.clicked.connect(self.diagnose)
         self.backup_button = QPushButton('สำรองข้อมูลทั้งหมด')
@@ -141,7 +147,8 @@ class SettingsDialog(QDialog):
             reopen = self.reopen_game.isChecked()
             self.journal.save_preferences({'game': self.game_id if reopen else '', 'model': self.model.currentText(),
                                            'reopen_game': '1' if reopen else '0',
-                                           'ollama_start': '1' if self.auto_start.isChecked() else '0'})
+                                           'ollama_start': '1' if self.auto_start.isChecked() else '0',
+                                           'live_diagnostics': '1' if self.diagnostics.isChecked() else '0'})
         except sqlite3.Error as error:
             self.show_error(str(error))
             return

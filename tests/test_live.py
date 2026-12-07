@@ -13,7 +13,7 @@ from PySide6.QtCore import QRect, QSize
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
 
-from lorelens.core import LocalClient, TranslationResult, load_profile, render_screenshot
+from lorelens.core import LocalClient, TranslationResult, load_profile
 from lorelens.hotkeys import MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, GlobalHotkeys, native_hotkey
 from lorelens.live import LiveSession, caption_changed, caption_growing, caption_mask, looks_black
 from lorelens.overlay import caption_geometry, position_fraction
@@ -225,25 +225,28 @@ class TestLiveSession(unittest.TestCase):
         self.assertEqual(self.cleared, [])
         self.assertEqual(len(session.recent), 1)
 
-    def test_scenery_the_model_confirmed_as_the_same_line_is_not_read_again(self):
-        # In an AION 2 cutscene 60 of 117 image reads found a line already shown, because the scenery moved.
-        same, moved, second = scene(LINE), scene(LINE.replace('dawn', 'dawm')), scene('Then we march for Pandaemonium.')
-        frames = [same] + [moved] * 30 + [same] * 30 + [second] * 30
-        results = [TranslationResult(LINE, 'หนึ่ง'), TranslationResult(LINE, 'หนึ่ง อ่านซ้ำ'),
-                   TranslationResult('Then we march for Pandaemonium.', 'สอง')]
+    def test_diagnostics_record_numbers_and_decisions_but_no_text(self):
+        from lorelens.live import DiagnosticsLog
+        second = 'Then we march for Pandaemonium.'
+        frames = [scene('')] * 2 + [scene(LINE)] * 20 + [scene(second)] * 20
+        results = [TranslationResult(LINE, 'หนึ่ง'), TranslationResult(second, 'สอง')]
         session, screen = self.make(frames, results)
-        session.max_gap_ms = 0  # without the back-off, only what was learned keeps the line from being sent
-        session.start()
-        session.translate_now()
-        self.wait_for(lambda: session.worker is None and self.shown)
-        session.set_auto(True)
-        self.wait_for(lambda: len(self.calls) == 2 and session.worker is None)
-        self.assertGreater(session.noise, 0, 'the change the model confirmed as the same line is learned')
-        self.wait_for(lambda: len(self.shown) == 2 and session.worker is None, timeout=8)
-        self.assertEqual(len(self.calls), 3, 'the same amount of movement was not sent again; the new line was')
-        self.assertEqual(self.calls[2], render_screenshot(second), 'the third read is the new line')
-        self.assertEqual([text for text, _ in self.shown], ['หนึ่ง', 'สอง'])
-        self.assertEqual(session.noise, 0, 'a new line starts learning again')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'live-diagnostics.jsonl'
+            session.trace = DiagnosticsLog(path)
+            session.start()
+            session.set_auto(True)
+            self.wait_for(lambda: len(self.shown) == 2 and session.worker is None)
+            session.trace.close()
+            text = path.read_text(encoding='utf-8')
+        rows = [json.loads(line) for line in text.splitlines()]
+        looks = [row for row in rows if row['event'] == 'look']
+        self.assertTrue(all(row['grab_ms'] >= 0 and row['look_ms'] >= row['grab_ms'] for row in looks))
+        self.assertIn('sent', {row['decision'] for row in looks})
+        self.assertIn('new-line', {row['decision'] for row in looks})
+        self.assertEqual([row['kind'] for row in rows if row['event'] == 'result'], ['shown', 'shown'])
+        for words in (LINE, second, 'หนึ่ง', 'สอง', 'Bulwark'):
+            self.assertNotIn(words, text, 'numbers only: no subtitle or translation text')
 
     def test_the_same_line_after_a_scene_flash_is_shown_again_without_repeating_context(self):
         session, _ = self.make([scene(LINE)], [TranslationResult(LINE, 'บรรทัดแรก'), TranslationResult(LINE, 'บรรทัดแรก')])
