@@ -185,6 +185,10 @@ class Window(QWidget):
         self.game.setAccessibleName('เกมที่เล่น')
         default_profile = load_profile()
         self.profiles = {default_profile['id']: default_profile}
+        # Games with a profile shipped in LoreLens stay listed even when no launcher scan finds them (AION 2 is
+        # installable through NC's own launcher, which the Steam/Epic scan cannot see). Listed is not opened: such a
+        # game is reopened at startup only after the user has picked it (see remember_choice).
+        self.builtin_games = {default_profile['id']}
         self.manual_games = {name.removeprefix('manual_game:') for name, value in preferences.items()
                              if name.startswith('manual_game:') and value == '1'}
         side.addWidget(self.game)
@@ -355,6 +359,7 @@ class Window(QWidget):
         self.library_page.set_game(None, '')
         self.library_page.busy.connect(self.update_game_actions)
         self.game.currentIndexChanged.connect(self.select_game)
+        self.game.activated.connect(self.remember_choice)
         self.model.currentIndexChanged.connect(lambda: self.live_page.refresh())
         self.refresh_game_choices(find_installed_games(), preferences.get('game', ''))
         QShortcut(QKeySequence('Ctrl+O'), self.translator, activated=self.choose.click)
@@ -452,7 +457,7 @@ class Window(QWidget):
     def changeEvent(self, event):
         super().changeEvent(event)
         if (event.type() != QEvent.Type.ActivationChange or not hasattr(self, 'empty_index') or not self.isActiveWindow()
-                or not self.profile or self.profile['id'] in self.manual_games or not self.add_game.isEnabled()
+                or not self.profile or self.always_listed(self.profile['id']) or not self.add_game.isEnabled()
                 or self.library_page.note.toPlainText().strip()
                 or self.source.toPlainText().strip() or self.image is not None):
             return
@@ -625,18 +630,43 @@ class Window(QWidget):
         }
         self.game.addItem(name, identifier)
 
+    def always_listed(self, identifier):
+        return identifier in self.builtin_games or identifier in self.manual_games
+
     def refresh_game_choices(self, installed, selected):
         installed_names = {game.name.casefold() for game in installed}
         with QSignalBlocker(self.game):
             self.game.clear()
             self.game.addItem('ยังไม่ได้เลือกเกม', '')
             for identifier, profile in self.profiles.items():
-                if identifier in self.manual_games or profile['name'].casefold() in installed_names:
+                if self.always_listed(identifier) or profile['name'].casefold() in installed_names:
                     self.game.addItem(profile['name'], identifier)
-            self.game.setCurrentIndex(max(0, self.game.findData(selected)))
+            index = self.game.findData(selected)
+            listed_only = (selected in self.builtin_games and selected not in self.manual_games
+                           and self.profiles[selected]['name'].casefold() not in installed_names)
+            self.game.setCurrentIndex(0 if listed_only else max(0, index))
         self.select_game()
-        if self.profile is None and selected:
+        if self.profile is None and selected in self.builtin_games:
+            self.empty_hint.setText(f'ไม่พบ {self.profiles[selected]["name"]} จาก Steam หรือ Epic '
+                                    'เลือกจากช่อง "เกมที่เล่น" เพื่อใช้ต่อ แอปจะจำไว้สำหรับครั้งถัดไป')
+        elif self.profile is None and selected:
             self.empty_hint.setText('ไม่พบเกมที่เลือกไว้ในเครื่อง เลือกเกมอื่น หรือเพิ่มด้วยชื่อเพื่อใช้กับภาพที่บันทึกไว้')
+
+    def remember_choice(self, index):
+        """The user picked a built-in game that no launcher reports: keep it, like a game added by name."""
+        identifier = self.game.itemData(index)
+        if (identifier not in self.builtin_games or identifier in self.manual_games or self.journal is None
+                or self.game.currentData() != identifier):
+            return
+        name = self.profiles[identifier]['name'].casefold()
+        if any(game.name.casefold() == name for game in find_installed_games()):
+            return
+        try:
+            self.journal.save_preferences({f'manual_game:{identifier}': '1'})
+        except sqlite3.Error as error:
+            self.status.setText(f'จำเกมที่เลือกไม่สำเร็จ · {error}')
+            return
+        self.manual_games.add(identifier)
 
     def create_game(self):
         if not self.add_game.isEnabled():
@@ -949,21 +979,27 @@ class Window(QWidget):
         self.retranslate.setEnabled(self.worker is None and bool(self.transcript.toPlainText().strip()))
 
     def closeEvent(self, event):
-        if (self.worker is not None or self.library_page.worker is not None or self.model_check is not None
+        if (self.worker is not None or self.library_page.worker is not None
                 or self.rehearsal_dialog is not None and self.rehearsal_dialog.worker is not None
                 or self.live_page.busy()):
             self.live_page.stop()
             QMessageBox.information(self, 'กำลังแปลอยู่', 'รอให้งานที่กำลังทำเสร็จก่อนปิดแอป')
             event.ignore()
-        else:
-            self.watcher.stop()
-            self.live_page.shutdown()
-            # Stop only an Ollama that LoreLens started; that also ends a model load still in progress.
-            self.ollama.stop()
-            if self.model_warm is not None:
-                self.hide()
-                self.model_warm.wait()
-            event.accept()
+            return
+        self.watcher.stop()
+        self.live_page.shutdown()
+        if self.model_check is not None or self.model_warm is not None:
+            # Starting Ollama or checking models is not the user's work: close now and wait out of sight.
+            self.hide()
+        if self.model_check is not None:
+            self.preload_after_check = False  # the check's queued result must not start a model load now
+            self.ollama.cancel()
+            self.model_check.wait()
+        # Stop only an Ollama that LoreLens started; that also ends a model load still in progress.
+        self.ollama.stop()
+        if self.model_warm is not None:
+            self.model_warm.wait()
+        event.accept()
 
 
 def main():

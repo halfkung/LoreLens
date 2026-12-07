@@ -21,7 +21,7 @@ if ($running) {
     exit 3
 }
 
-$version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION.txt') -ErrorAction SilentlyContinue | Select-Object -First 1)
+$version = [string](Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION.txt') -ErrorAction SilentlyContinue | Select-Object -First 1)  # plain text, not a PowerShell object, in install.json
 if (-not $version) { $version = '0.0.0' }
 
 # Never wipe a folder that holds something other than an earlier LoreLens install.

@@ -71,14 +71,22 @@ class TestGameStorage(unittest.TestCase):
             for bad in ('aion2', 'C:\\Games\\aion2.exe', '../x.exe', 'a' * 200 + '.exe'):
                 with self.assertRaises(ValueError):
                     journal.set_game_executable('aion2', bad)
+            self.assertEqual(journal.set_game_executable('ember', 'aion2.EXE'), ['aion2'],
+                             'one program belongs to one game')
+            self.assertEqual(journal.game_executables(), {'aion2.exe': 'ember'})
+            self.assertIsNone(journal.game_executable('aion2'))
+            self.assertEqual(journal.set_game_executable('aion2', 'AION2.exe'), ['ember'])
+            journal.set_game_executable('ember', 'Ember.exe')
             journal.set_game_executable('ember', None)
             self.assertEqual(journal.game_executables(), {'aion2.exe': 'aion2'})
-            self.assertEqual(journal.quick_bar(), {'enabled': True, 'position': None})
-            journal.set_quick_bar({'enabled': False, 'position': (0.2, 0.1)})
-            self.assertEqual(journal.quick_bar(), {'enabled': False, 'position': (0.2, 0.1)})
-            journal.save_preferences({'quick_bar': '{"enabled": "no", "position": [5, -1]}',
+            self.assertEqual(journal.quick_bar(), {'enabled': True, 'position': None, 'screen': None})
+            journal.set_quick_bar({'enabled': False, 'position': (0.2, 0.1), 'screen': 'DISPLAY2'})
+            self.assertEqual(journal.quick_bar(), {'enabled': False, 'position': (0.2, 0.1), 'screen': 'DISPLAY2'})
+            journal.set_quick_bar({'enabled': True, 'position': (0.2, 0.1)})
+            self.assertIsNone(journal.quick_bar()['screen'], 'older saves without a screen still load')
+            journal.save_preferences({'quick_bar': '{"enabled": "no", "position": [5, -1], "screen": 7}',
                                       'game_exe:bad': '"not a program"'})
-            self.assertEqual(journal.quick_bar(), {'enabled': True, 'position': None})
+            self.assertEqual(journal.quick_bar(), {'enabled': True, 'position': None, 'screen': None})
             self.assertEqual(journal.game_executables(), {'aion2.exe': 'aion2'})
 
 
@@ -126,6 +134,24 @@ class TestQuickBarPanel(unittest.TestCase):
         self.assertFalse(self.panel.quick.isVisible())
         self.panel.show_quick.click()
         self.assertTrue(self.panel.quick.isVisible(), 'the page button always shows it')
+
+    def test_bar_returns_to_the_monitor_it_was_dragged_to(self):
+        self.journal.set_live_consent('aion2', 2, '2026-12-07')
+        self.panel.refresh()
+        primary = QApplication.primaryScreen()
+        self.panel.quick.moved.emit('DISPLAY2', 0.25, 0.5)
+        self.assertEqual(self.journal.quick_bar()['screen'], 'DISPLAY2')
+        other = MagicMock(**{'geometry.return_value': QRect(5000, 0, 1000, 800)})
+        with patch('lorelens.live_panel.screen_named',
+                   side_effect=lambda name: other if name == 'DISPLAY2' else None):
+            self.panel.set_game_in_front(True)
+        self.assertEqual(self.panel.quick.pos().toTuple(), bar_position(QRect(5000, 0, 1000, 800),
+                                                                         self.panel.quick.size(), (0.25, 0.5)).toTuple())
+        self.panel.quick.hide()
+        self.journal.set_live_region('aion2', 'gone-screen', (0.1, 0.7, 0.9, 0.9))
+        with patch('lorelens.live_panel.screen_named', return_value=None):
+            self.panel.set_game_in_front(True)  # saved monitor unplugged: fall back to the primary screen
+        self.assertTrue(primary.geometry().contains(self.panel.quick.pos()))
 
     def test_bar_buttons_need_consent_and_drive_live_mode(self):
         self.panel.consent_dialog = MagicMock(return_value=MagicMock(**{

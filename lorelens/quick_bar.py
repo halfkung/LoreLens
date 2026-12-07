@@ -4,6 +4,7 @@ It never takes focus from the game (WS_EX_NOACTIVATE through Qt's WindowDoesNotA
 captures, can be dragged anywhere and closed. It only asks LoreLens to act; it does not touch the game.
 """
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
 
 from .overlay import exclude_from_capture
@@ -44,7 +45,7 @@ class QuickBar(QWidget):
     stop_requested = Signal()
     region_requested = Signal()
     dismissed = Signal()
-    moved = Signal(float, float)
+    moved = Signal(str, float, float)  # screen name, position as fractions of that screen
 
     def __init__(self):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
@@ -170,8 +171,11 @@ class QuickBar(QWidget):
         if self.drag_offset is None:
             return
         self.drag_offset = None
-        screen = self.screen().geometry() if self.screen() is not None else self.screen_rect
+        # The screen under the bar's centre, so a bar dragged to another monitor is shown there next time.
+        target = QGuiApplication.screenAt(self.frameGeometry().center()) or self.screen()
+        screen = target.geometry() if target is not None else self.screen_rect
         self.screen_rect = QRect(screen)
         fraction = ((self.x() - screen.x()) / screen.width(), (self.y() - screen.y()) / screen.height())
+        fraction = tuple(min(1.0, max(0.0, part)) for part in fraction)
         self.move(bar_position(screen, self.size(), fraction))
-        self.moved.emit(*fraction)
+        self.moved.emit(target.name() if target is not None else '', *fraction)

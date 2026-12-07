@@ -120,6 +120,26 @@ class TestOllamaService(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'เปิด Ollama ไม่สำเร็จ'):
             service.ensure()
 
+    def test_cancel_stops_waiting_and_leaves_the_started_process_to_stop(self):
+        process = FakeProcess()
+        service, _ = self.service([False] * 1000, process)
+        waits = []
+
+        def sleep(seconds):
+            waits.append(seconds)
+            if len(waits) == 3:
+                service.cancel()  # the user closed LoreLens while Ollama was still starting
+
+        service.sleep = sleep
+        with self.assertRaisesRegex(RuntimeError, 'ยกเลิก'):
+            service.ensure(wait=30)
+        self.assertEqual(len(waits), 3)
+        self.assertTrue(service.started_by_us())
+        service.stop()
+        self.assertTrue(process.terminated)
+        service, _ = self.service([True])
+        self.assertEqual(service.ensure(), 'running', 'a later check is not cancelled')
+
 
 if __name__ == '__main__':
     unittest.main()

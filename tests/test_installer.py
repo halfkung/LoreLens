@@ -53,6 +53,11 @@ class TestInstallerScripts(unittest.TestCase):
         self.assertLess(guard, install.index('Remove-Item -LiteralPath $InstallRoot'))
         self.assertIn("Join-Path $InstallRoot 'LoreLens.exe'", install[:guard])
 
+    def test_installer_writes_the_version_as_plain_text(self):
+        # Windows PowerShell serialises Get-Content's note properties (PSPath, PSDrive...) into install.json.
+        install = (PACKAGING / 'Install-LoreLens.ps1').read_text(encoding='utf-8')
+        self.assertIn('$version = [string](Get-Content', install)
+
     def test_setup_exe_runs_the_bundled_install_script_quietly_and_reports_failures(self):
         from unittest.mock import MagicMock, patch
         spec = importlib.util.spec_from_file_location('setup_main', PACKAGING / 'setup_main.py')

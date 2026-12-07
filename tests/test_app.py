@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QMessageBox, QTableWidgetItem
 
@@ -48,20 +48,46 @@ class TestWindow(unittest.TestCase):
 
     def test_missing_startup_game_clears_selection_and_retains_saved_notes(self):
         journal = self.window.journal
-        journal.save_preferences({'game': 'aion2'})
-        journal.library.add_notes('aion2', ['AION note'], '', '2026-12-07')
+        ember = journal.library.add_game('Ember Roads')
+        journal.save_preferences({'game': ember})
+        journal.library.add_notes(ember, ['Ember note'], '', '2026-12-07')
         self.scan.return_value = []
         window = Window()
         self.addCleanup(window.close)
         self.assertIsNone(window.profile)
-        self.assertEqual(window.game.findData('aion2'), -1)
+        self.assertEqual(window.game.findData(ember), -1)
         self.assertEqual(window.library_page.sources.count(), 0)
         self.assertEqual(window.library_page.table.rowCount(), 0)
-        self.assertEqual(len(journal.library.notes('aion2')), 1)
+        self.assertEqual(len(journal.library.notes(ember)), 1)
+
+    def test_built_in_aion2_stays_listed_when_no_launcher_finds_it(self):
+        # AION 2 can come from NC's own launcher, which the Steam/Epic scan does not see. It stays listed, but its
+        # library opens only once the user picks it; after that it is remembered like a game added by name.
+        self.window.journal.save_preferences({'game': 'aion2'})
+        self.scan.return_value = []
+        window = Window()
+        self.addCleanup(window.close)
+        index = window.game.findData('aion2')
+        self.assertGreater(index, 0)
+        self.assertIsNone(window.profile, 'listed is not opened')
+        self.assertIn('AION 2', window.empty_hint.text())
+        window.game.setCurrentIndex(index)
+        window.game.activated.emit(index)
+        self.assertEqual(window.profile['id'], 'aion2')
+        self.assertEqual(window.journal.preferences()['manual_game:aion2'], '1')
+        window.changeEvent(QEvent(QEvent.Type.ActivationChange))
+        self.assertEqual(window.profile['id'], 'aion2', 'a picked game is not reset while the app is used')
+        again = Window()
+        self.addCleanup(again.close)
+        self.assertEqual(again.profile['id'], 'aion2')
 
     def test_refresh_clears_library_and_manual_profile_can_be_reopened(self):
-        window = self.window
-        window.journal.library.add_notes('aion2', ['AION note'], '', '2026-12-07')
+        ember = self.window.journal.library.add_game('Ember Roads')
+        self.scan.return_value = [InstalledGame('Ember Roads', 'Epic')]
+        window = Window()
+        self.addCleanup(window.close)
+        window.game.setCurrentIndex(window.game.findData(ember))
+        window.journal.library.add_notes(ember, ['Ember note'], '', '2026-12-07')
         window.library_page.refresh()
         window.library_page.excerpt.setPlainText('Earlier source text')
         window.show_page(2)
@@ -69,19 +95,20 @@ class TestWindow(unittest.TestCase):
         with patch('lorelens.game_picker.find_installed_games', return_value=[]), patch.object(GamePicker, 'exec', return_value=0):
             window.create_game()
         self.assertIsNone(window.profile)
+        self.assertGreater(window.game.findData('aion2'), 0, 'the built-in profile stays listed')
         self.assertEqual(window.pages.currentIndex(), window.empty_index)
         self.assertEqual(window.library_page.table.rowCount(), 0)
         self.assertEqual(window.library_page.excerpt.toPlainText(), '')
 
         def select_manually(dialog):
-            dialog.selected_name = 'AION 2'
+            dialog.selected_name = 'Ember Roads'
             return QDialog.DialogCode.Accepted
 
         with patch('lorelens.game_picker.find_installed_games', return_value=[]), patch.object(GamePicker, 'exec', select_manually):
             window.create_game()
-        self.assertEqual(window.profile['id'], 'aion2')
+        self.assertEqual(window.profile['id'], ember)
         self.assertEqual(window.library_page.table.rowCount(), 1)
-        self.assertEqual(window.journal.preferences()['manual_game:aion2'], '1')
+        self.assertEqual(window.journal.preferences()[f'manual_game:{ember}'], '1')
 
     def click(self, button):
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
@@ -137,6 +164,26 @@ class TestWindow(unittest.TestCase):
             self.wait_until(lambda: window.model_check is None)
         ensure.assert_not_called()
         load.assert_not_called()
+
+    def test_closing_while_ollama_starts_closes_without_waiting_for_it(self):
+        window = self.window
+        started = threading.Event()
+
+        def slow_start(wait=30):
+            started.set()
+            while not window.ollama.cancelled.wait(0.01):
+                pass
+            raise RuntimeError('ยกเลิกการเปิด Ollama แล้ว')
+
+        with patch.object(window.ollama, 'ensure', side_effect=slow_start),                 patch.object(window.ollama, 'stop') as stop, patch.object(LocalClient, 'load') as load,                 patch.object(QMessageBox, 'information') as info:
+            window.check_local_models(startup=True)
+            self.assertTrue(started.wait(5))
+            self.assertTrue(window.close())
+            QTest.qWait(20)
+        info.assert_not_called()
+        stop.assert_called_once()
+        load.assert_not_called()
+        self.assertFalse(window.model_check.isRunning() if window.model_check else False)
 
     def test_settings_saves_the_ollama_start_choice(self):
         dialog = SettingsDialog(self.window.journal, self.window.profiles,

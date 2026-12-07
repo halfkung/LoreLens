@@ -1,5 +1,14 @@
 # Status — 2026-12-07
 
+## UX UI review 2026-12-07
+
+- Reviewed GitHub main at `cb70f59`. The Windows checkout also contained existing uncommitted changes to `lorelens/app.py` and `tests/test_app.py` that keep the bundled AION 2 profile available. The walkthrough and suite below used that checkout. The first release-planning decision is how a saved offline profile should appear when the launcher cannot verify installation.
+- Opened native Qt on Windows with an isolated database. Examined the empty workspace, live, text/image and library pages. At 1160×780 all three pages fit. At 740×600 horizontal scroll ranges were 0, 0 and 56 logical pixels respectively, and vertical ranges were 648, 680 and 561. The live page exposed 13 push buttons at its standard size. Reviewed installer, settings, rehearsal, glossary, quick-bar and overlay behavior against their implementations and prior integration evidence.
+- Reproduced conflicting model status by supplying the model-check failure callback after a successful model list on a configured profile. The sidebar showed a connection failure and the live page still offered an enabled start button. With one highlighted library row and zero checkboxes ticked, the count read “เลือก 0 จาก 1” while the approval/deletion target list contained one row.
+- A real local `gemma4:e2b` request through the Windows text page translated “Do not open the gate.” as “อย่าเปิดประตู”. `python -m unittest discover -s tests -v` passed 143 tests in 18.337 s. `python -m compileall -q lorelens tests` passed. This review covered desktop behavior. First-time player usability, the revised build over AION 2, FPS and elevated-DPI acceptance remain to be measured.
+- The [prioritized Thai UX plan](ROADMAP.md#แผนปรับ-uxui-หลังรีวิว-7-ธันวาคม-2026) records the strengths to retain, the issues to address and acceptance criteria for each iteration.
+- During the review the shared working tree also received changes to the quick bar, monitor persistence and Ollama service. A final independent run on this later working tree passed 146 tests in 19.464 s and passed compileall. The visual walkthrough above describes the earlier snapshot.
+
 ## Current progress
 
 | Milestone | Status | Next checkpoint |
@@ -351,3 +360,18 @@ For a first cutscene, offer a center-title preset alongside the existing lower p
 - Native Windows verification used a temporary database with a saved AION 2 preference and a simulated missing installation. The library opened empty, selecting the title by name restored its saved note, and local `gemma4:e2b` translated “Do not open the gate.” as “อย่าเปิดประตู”. The removal scenario used simulated discovery results.
 - `python -m unittest discover -s tests -v` passed 142 tests. `python -m compileall -q lorelens tests` passed.
 
+
+## 2026-12-07 review fixes (v0.9.1)
+
+Reviewed `cb70f59` and fixed what the review found.
+
+- **AION 2 missing from a fresh install.** The installed-game scan reads Steam and Epic only, so AION 2 installed through NC's own launcher was never listed and a saved AION 2 selection was cleared after an update. Profiles that ship with LoreLens (AION 2) now stay listed whether or not a launcher reports them. Listed is not opened, in line with the UX plan in ROADMAP: when no launcher reports AION 2, startup still shows **ยังไม่ได้เลือกเกม** with a hint naming AION 2. Picking it from **เกมที่เล่น** opens its library and records it like a game added by name, so later starts reopen it. User-added games keep the `cb70f59` behaviour. On this machine the Steam scan finds two other games and no AION 2 record, so this path applies.
+- **Closing during the Ollama start.** Closing while LoreLens was still starting Ollama (up to 30 s) showed "กำลังแปลอยู่" and refused to close. The window now hides at once, cancels the wait in `OllamaService.ensure`, stops only an Ollama it started, and drops the pending preload. A native check with a stand-in `serve` process that never answered closed in 0.12 s with no message box and the stand-in process stopped. Translation work in progress still blocks closing as before.
+- **Quick bar on two monitors.** The saved bar position now records the monitor under the bar's centre. Shown again, the bar returns to that monitor while it is connected, otherwise to the subtitle area's monitor. Verified with a real mouse drag across a 1920×1080 100% monitor and a 1536×960 125% monitor: the bar reported the second monitor and was shown there again.
+- **One program, one game.** Choosing a program already assigned to another game moves it to the current game and says so, instead of the last write silently winning in the watcher.
+- The live page reads the game's program from the journal once per game instead of on every capture tick.
+- README notes that the transparent selector does not freeze the game, so pause a fast subtitle before dragging.
+- **Game being downloaded listed as installed.** Steam registers `Steam App <id>` in the Windows uninstall list as soon as a download starts. On this machine NTE: Neverness to Everness had that entry and an empty folder while Steam's `appmanifest_4508340.acf` showed StateFlags 1026 and 275 MB of 90.8 GB downloaded, so LoreLens listed it. Steam games now count only when the app manifest (found from the entry's InstallLocation or the libraries in `libraryfolders.vdf`) has the fully-installed bit 4. Epic manifests whose install folder is gone are skipped. The real scan here now lists Aniimo (Steam, StateFlags 4) and Hogwarts Legacy (Epic, 71 GB on disk) only.
+- **Installer manifest.** `install.json` stored the version as a serialised PowerShell object (PSPath, PSDrive...) instead of the text. It is now plain text. The registry entry was not affected.
+- Built `dist/LoreLens-Setup-0.9.1.exe`. A quiet install into a temporary folder (own shortcut folder and registry name), an upgrade over it, a launch with temporary data (window open after 8 s) and the uninstaller all succeeded; `install.json` reported `"version": "0.9.1"` and uninstall removed the program, shortcut and registry entry.
+- `python -m unittest discover -s tests -v` passed 148 tests. `python -m compileall -q lorelens tests` passed. AION 2 itself, its launcher's install record, exclusive fullscreen and anti-cheat behaviour remain unverified.

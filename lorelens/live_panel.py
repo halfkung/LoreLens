@@ -273,6 +273,7 @@ class LivePanel(QWidget):
             self.bindings.update({name: key for name, key in saved.items() if name in DEFAULT_HOTKEYS})
         self.user_paused = False
         self.picking = False
+        self.exe_cache = None  # (game id, program) read from the journal
         self.session = LiveSession(self.grab, self.make_job, self.warm_job, self,
                                    can_capture=self.capture_allowed)
         self.overlay = CaptionOverlay()
@@ -477,7 +478,7 @@ class LivePanel(QWidget):
         self.quick.dismissed.connect(self.quick_dismissed)
         self.quick.moved.connect(self.save_quick_position)
         self.session.busy.connect(self.quick.set_busy)
-        self.quick_settings = {'enabled': True, 'position': None}
+        self.quick_settings = {'enabled': True, 'position': None, 'screen': None}
         self.quick_closed_for = None
         if self.journal is not None:
             try:
@@ -496,6 +497,7 @@ class LivePanel(QWidget):
         self.quick.hide()
         self.adjust.setChecked(False)
         self.game, self.game_name, self.profile = game, name, profile or {}
+        self.exe_cache = None
         self.region = None
         self.overlay_settings = {'position': None, 'size': 'medium'}
         if self.journal is not None:
@@ -925,12 +927,16 @@ class LivePanel(QWidget):
 
     # Quick bar over the game
     def game_executable(self):
+        """The selected game's program, read once per game: live mode checks it several times a second."""
         if self.journal is None or self.game is None:
             return None
-        try:
-            return self.journal.game_executable(self.game)
-        except sqlite3.Error:
-            return None
+        if self.exe_cache is None or self.exe_cache[0] != self.game:
+            try:
+                exe = self.journal.game_executable(self.game)
+            except sqlite3.Error:
+                return None
+            self.exe_cache = (self.game, exe)
+        return self.exe_cache[1]
 
     def choose_game_window(self):
         game = self.game
@@ -943,12 +949,15 @@ class LivePanel(QWidget):
         if self.session.running:
             self.stop()
         try:
-            self.journal.set_game_executable(self.game, None if forget else exe)
+            moved_from = self.journal.set_game_executable(self.game, None if forget else exe)
         except (ValueError, sqlite3.Error) as error:
+            self.exe_cache = None
             self.status.setText(f'จำหน้าต่างเกมไม่สำเร็จ · {error}')
             return
+        self.exe_cache = None
         self.status.setText('เลิกจำหน้าต่างเกมแล้ว' if forget else
-                            f'รู้จัก {self.game_name} จาก {exe} แล้ว แถบลัดจะขึ้นเมื่อเกมอยู่หน้าจอ')
+                            f'รู้จัก {self.game_name} จาก {exe} แล้ว แถบลัดจะขึ้นเมื่อเกมอยู่หน้าจอ'
+                            + (' · เลิกใช้โปรแกรมนี้กับเกมอื่นแล้ว' if moved_from else ''))
         self.executables_changed.emit()
         self.refresh()
 
@@ -969,7 +978,8 @@ class LivePanel(QWidget):
             return
         if not self.game_foreground() or self.consent() is None or self.picking:
             return
-        screen = (screen_named(self.region[0]) if self.region else None) or QGuiApplication.primaryScreen()
+        # Where the user last dragged the bar, if that monitor is still connected; else the subtitle's monitor.
+        screen = (screen_named(self.quick_settings['screen']) if self.quick_settings['screen'] else None)             or (screen_named(self.region[0]) if self.region else None) or QGuiApplication.primaryScreen()
         self.quick.set_auto(self.session.auto)
         self.quick.show_on(screen.geometry(), self.quick_settings['position'])
 
@@ -991,8 +1001,9 @@ class LivePanel(QWidget):
         else:
             self.show_quick_bar()
 
-    def save_quick_position(self, x, y):
+    def save_quick_position(self, screen, x, y):
         self.quick_settings['position'] = (x, y)
+        self.quick_settings['screen'] = screen or None
         self.save_quick()
 
     def save_quick(self):

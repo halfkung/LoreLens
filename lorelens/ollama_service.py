@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -41,6 +42,11 @@ class OllamaService:
         self.sleep = sleep
         self.clock = clock
         self.process = None
+        self.cancelled = threading.Event()
+
+    def cancel(self):
+        """Stop waiting in ensure(), e.g. when the user closes LoreLens while Ollama is still starting."""
+        self.cancelled.set()
 
     def responding(self):
         try:
@@ -51,6 +57,7 @@ class OllamaService:
 
     def ensure(self, wait=30):
         """Make sure Ollama answers on localhost. Returns 'running' or 'started'. Runs in a worker thread."""
+        self.cancelled.clear()
         if self.responding():
             return 'running'
         path = self.find()
@@ -65,6 +72,8 @@ class OllamaService:
             raise RuntimeError(f'เปิด Ollama ไม่สำเร็จ · {error}') from error
         deadline = self.clock() + wait
         while self.clock() < deadline:
+            if self.cancelled.is_set():
+                raise RuntimeError('ยกเลิกการเปิด Ollama แล้ว')
             if self.responding():
                 return 'started'
             if self.process.poll() is not None:

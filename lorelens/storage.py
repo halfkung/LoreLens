@@ -175,9 +175,22 @@ class Journal:
         return value if isinstance(value, str) and valid_executable(value) else None
 
     def set_game_executable(self, game, exe):
+        """Remember the game's program. A program belongs to one game: it is taken off any other game, whose
+        ids are returned so the caller can say so."""
         if exe is not None and not valid_executable(exe):
             raise ValueError('ชื่อโปรแกรมเกมไม่ถูกต้อง')
-        self._set_json_preference(f'game_exe:{game}', None if exe is None else exe.lower())
+        name = f'game_exe:{game}'
+        with self._connect() as connection:
+            if exe is None:
+                connection.execute('DELETE FROM preferences WHERE name=?', (name,))
+                return []
+            value = json.dumps(exe.lower())
+            rows = connection.execute("SELECT name FROM preferences WHERE name LIKE 'game_exe:%' AND name<>? AND value=?",
+                                      (name, value)).fetchall()
+            connection.executemany('DELETE FROM preferences WHERE name=?', rows)
+            connection.execute('''INSERT INTO preferences(name, value) VALUES (?, ?)
+                ON CONFLICT(name) DO UPDATE SET value=excluded.value''', (name, value))
+        return [row[0].split(':', 1)[1] for row in rows]
 
     def game_executables(self):
         """Lower-case exe name -> game id for every game with a known program."""
@@ -194,21 +207,26 @@ class Journal:
         return found
 
     def quick_bar(self):
-        """Quick bar settings: shown when a game is in front, and its position as fractions of the screen."""
+        """Quick bar settings: shown when a game is in front, and its position as fractions of a screen."""
         value = self._json_preference('quick_bar')
-        settings = {'enabled': True, 'position': None}
+        settings = {'enabled': True, 'position': None, 'screen': None}
         if isinstance(value, dict):
             settings['enabled'] = value.get('enabled', True) is not False
             position = value.get('position')
             if (isinstance(position, list) and len(position) == 2
                     and all(isinstance(part, (int, float)) and 0 <= part <= 1 for part in position)):
                 settings['position'] = tuple(position)
+            screen = value.get('screen')
+            if settings['position'] and isinstance(screen, str) and 0 < len(screen) <= 200:
+                settings['screen'] = screen
         return settings
 
     def set_quick_bar(self, settings):
         position = settings.get('position')
+        screen = settings.get('screen')
         self._set_json_preference('quick_bar', {'enabled': bool(settings.get('enabled', True)),
-                                                'position': list(position) if position else None})
+                                                'position': list(position) if position else None,
+                                                'screen': screen if position and isinstance(screen, str) else None})
 
 
 def valid_executable(name):
