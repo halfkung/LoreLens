@@ -72,9 +72,12 @@ class TestRepeatedSubtitles(unittest.TestCase):
         self.assertTrue(condition())
 
     def test_translate_page_reuses_result_for_the_same_subtitle(self):
-        window = Window()
+        from lorelens.discovery import InstalledGame
+        with patch('lorelens.app.find_installed_games', return_value=[InstalledGame('AION 2', 'Steam')]):
+            window = Window()
         self.addCleanup(window.close)
         window.show()
+        window.game.setCurrentIndex(window.game.findData('aion2'))
 
         def open_and_translate(path):
             with patch.object(QFileDialog, 'getOpenFileName', return_value=(str(path), '')):

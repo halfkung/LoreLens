@@ -132,18 +132,23 @@ def visible_windows():
     return found
 
 
-def foreground_exe(names_cache={}):
+_last_foreground = (None, None, '')
+
+
+def foreground_exe():
     """(lower-case exe of the foreground window or None for LoreLens's own windows, window handle)."""
+    global _last_foreground
     hwnd = foreground_window()
     if not hwnd:
+        _last_foreground = (None, None, '')
         return '', None
     pid = window_process(hwnd)
     if pid == os.getpid():
+        _last_foreground = (None, None, '')
         return None, hwnd
-    if pid not in names_cache:
-        names_cache.clear()
-        names_cache.update(process_names())
-    return names_cache.get(pid, ''), hwnd
+    if (pid, hwnd) != _last_foreground[:2] or not _last_foreground[2]:
+        _last_foreground = (pid, hwnd, process_names().get(pid, ''))
+    return _last_foreground[2], hwnd
 
 
 class GameWatcher(QObject):
@@ -153,13 +158,13 @@ class GameWatcher(QObject):
     closed = Signal(str)  # the game's process is no longer running
 
     def __init__(self, parent=None, probe=foreground_exe, running=lambda: set(process_names().values()),
-                 interval=1200):
+                 interval=250):
         super().__init__(parent)
         self.probe = probe
         self.running = running
         self.games = {}
         self.current = None
-        self.last_game = None
+        self.seen = set()
         self.game_window = None
         self.ticks = 0
         self.timer = QTimer(self)
@@ -180,18 +185,18 @@ class GameWatcher(QObject):
     def tick(self):
         self.ticks += 1
         exe, hwnd = self.probe()
-        if exe is not None:  # None: one of LoreLens's own windows is in front; keep the current state
-            game = self.games.get(exe)
-            if game != self.current:
-                self.current = game
-                if game:
-                    self.game_window = hwnd
-                    self.last_game = game
-                    self.entered.emit(game)
-                else:
-                    self.left.emit()
-        if self.last_game and self.current is None and self.ticks % 4 == 0:
-            exes = {exe for exe, game in self.games.items() if game == self.last_game}
-            if not exes & self.running():
-                game, self.last_game = self.last_game, None
-                self.closed.emit(game)
+        game = self.games.get(exe)
+        self.game_window = hwnd if game else None
+        if game != self.current:
+            previous, self.current = self.current, game
+            if previous:
+                self.left.emit()
+            if game:
+                self.seen.add(game)
+                self.entered.emit(game)
+        away = self.seen - {game}
+        if away and self.ticks % 4 == 0:
+            running_games = {self.games.get(name) for name in self.running()}
+            for closed in away - running_games:
+                self.seen.remove(closed)
+                self.closed.emit(closed)

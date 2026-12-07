@@ -36,6 +36,7 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         choices = QFormLayout()
         self.game = QComboBox()
+        self.game.addItem('ยังไม่ได้เลือกเกม', '')
         for identifier, profile in profiles.items():
             self.game.addItem(profile['name'], identifier)
         self.game.setCurrentIndex(max(0, self.game.findData(current['game'])))

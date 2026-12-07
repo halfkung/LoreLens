@@ -21,7 +21,7 @@ class TestGameWatcher(unittest.TestCase):
         os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_reports_known_game_in_front_ignores_own_windows_and_notices_exit(self):
+    def test_reports_known_game_in_front_pauses_for_own_windows_and_notices_exit(self):
         front = ['code.exe']
         running = {'aion2.exe'}
         watcher = GameWatcher(probe=lambda: (front[0], 7), running=lambda: running)
@@ -39,7 +39,7 @@ class TestGameWatcher(unittest.TestCase):
         self.assertEqual(watcher.game_window, 7)
         front[0] = None  # LoreLens itself (e.g. the subtitle picker) is in front
         watcher.tick()
-        self.assertEqual(events, [('in', 'aion2')])
+        self.assertEqual(events, [('in', 'aion2'), ('out',)])
         front[0] = 'chrome.exe'
         for _ in range(4):
             watcher.tick()
@@ -98,9 +98,16 @@ class TestQuickBarPanel(unittest.TestCase):
         self.panel.hotkeys = GlobalHotkeys(user32=MagicMock(**{'RegisterHotKey.return_value': 1}))
         self.addCleanup(self.panel.shutdown)
         self.journal.set_live_region('aion2', QApplication.primaryScreen().name(), (0.1, 0.7, 0.9, 0.9))
+        self.journal.set_game_executable('aion2', 'sample.exe')
+        self.front = self.enterContext(patch('lorelens.live_panel.foreground_exe', return_value=('sample.exe', 42)))
+        self.panel.session.warm = None
         self.panel.set_game('aion2', 'AION 2', self.profile)
 
     def test_bar_follows_the_game_and_close_lasts_until_the_game_exits(self):
+        self.panel.set_game_in_front(True)
+        self.assertFalse(self.panel.quick.isVisible(), 'the game bar requires consent')
+        self.journal.set_live_consent('aion2', 2, '2026-12-07')
+        self.panel.refresh()
         self.panel.set_game_in_front(True)
         self.assertTrue(self.panel.quick.isVisible())
         self.panel.set_game_in_front(False)
@@ -127,8 +134,8 @@ class TestQuickBarPanel(unittest.TestCase):
             self.panel.quick.translate.emit()
         translate.assert_not_called()
         self.assertFalse(self.panel.session.running)
-        self.assertIn('ยังไม่ได้เปิดแปลสด', self.panel.quick.title.text())
-        self.journal.set_live_consent('aion2', 1, '2026-12-07')
+        self.assertIn('ยืนยันความเสี่ยง', self.panel.quick.title.text())
+        self.journal.set_live_consent('aion2', 2, '2026-12-07')
         with patch.object(self.panel.session, 'translate_now') as translate:
             self.panel.quick.translate.emit()
         translate.assert_called_once()
@@ -141,9 +148,8 @@ class TestQuickBarPanel(unittest.TestCase):
         self.panel.stop()
 
     def test_drag_translate_saves_area_returns_focus_and_translates(self):
-        self.journal.set_live_consent('aion2', 1, '2026-12-07')
+        self.journal.set_live_consent('aion2', 2, '2026-12-07')
         with patch('lorelens.live_panel.pick_screen_region', return_value=('screen-x', (0.2, 0.1, 0.6, 0.2))), \
-                patch('lorelens.live_panel.foreground_window', return_value=42), \
                 patch('lorelens.live_panel.restore_foreground') as restore, \
                 patch('lorelens.live_panel.screen_named', return_value=QApplication.primaryScreen()), \
                 patch.object(self.panel.session, 'translate_now') as translate:
@@ -158,6 +164,60 @@ class TestQuickBarPanel(unittest.TestCase):
         restore.assert_called_once()
         translate.assert_not_called()
         self.panel.stop()
+
+    def test_wait_pause_resume_and_stop_on_game_exit(self):
+        self.journal.set_live_consent('aion2', 2, '2026-12-07')
+        self.front.return_value = ('browser.exe', 7)
+        self.panel.start_button.click()
+        session = self.panel.session
+        self.assertTrue(session.auto)
+        self.assertTrue(session.paused)
+        self.assertFalse(session.timer.isActive())
+        self.front.return_value = ('sample.exe', 42)
+        self.panel.set_game_in_front(True)
+        self.assertTrue(session.timer.isActive())
+        self.panel.quick.pause_button.click()
+        self.assertTrue(session.paused)
+        self.assertFalse(self.panel.hotkeys.ids)
+        self.panel.quick.pause_button.click()
+        self.assertFalse(session.paused)
+        self.front.return_value = ('browser.exe', 7)
+        with patch.object(session, 'grab') as grab:
+            session.tick()  # The foreground guard also works before the watcher polls.
+            session.translate_now()
+        grab.assert_not_called()
+        self.panel.set_game_in_front(False)
+        self.assertTrue(session.paused)
+        self.panel.game_closed('aion2')
+        self.assertFalse(session.running)
+
+    def test_drag_translate_waits_when_focus_cannot_be_restored(self):
+        self.journal.set_live_consent('aion2', 2, '2026-12-07')
+
+        def choose_region():
+            self.front.return_value = (None, 12)
+            return QApplication.primaryScreen().name(), (0.2, 0.1, 0.6, 0.2)
+
+        with patch('lorelens.live_panel.pick_screen_region', side_effect=choose_region), \
+                patch('lorelens.live_panel.restore_foreground') as restore, \
+                patch.object(self.panel.session, 'translate_now') as translate:
+            self.panel.quick.pick.emit()
+        restore.assert_called_once_with(42)
+        translate.assert_not_called()
+
+    def test_picker_refreshes_and_requires_a_real_window(self):
+        from lorelens.live_panel import GameWindowDialog
+        windows = []
+        dialog = GameWindowDialog(self.panel, lambda: windows)
+        self.addCleanup(dialog.deleteLater)
+        self.assertFalse(dialog.use.isEnabled())
+        dialog.accept_selection()
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Rejected)
+        windows.append(('Sample', 'sample.exe'))
+        dialog.reload(None)
+        dialog.list.setCurrentRow(0)
+        self.assertTrue(dialog.use.isEnabled())
+        self.assertEqual(dialog.chosen(), 'sample.exe')
 
     def test_choosing_the_game_window_remembers_its_program(self):
         class Dialog:

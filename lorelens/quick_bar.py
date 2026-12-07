@@ -40,6 +40,9 @@ class QuickBar(QWidget):
     pick = Signal()
     translate = Signal()
     auto_toggled = Signal(bool)
+    pause_toggled = Signal(bool)
+    stop_requested = Signal()
+    region_requested = Signal()
     dismissed = Signal()
     moved = Signal(float, float)
 
@@ -68,7 +71,8 @@ class QuickBar(QWidget):
         row.addWidget(self.title)
         self.notice_timer = QTimer(self)
         self.notice_timer.setSingleShot(True)
-        self.notice_timer.timeout.connect(lambda: self.show_title('LoreLens'))
+        self.mode = 'แปลสดปิดอยู่'
+        self.notice_timer.timeout.connect(lambda: self.show_title(self.mode))
         self.pick_button = QPushButton('ลากแปล')
         self.pick_button.setToolTip('ลากกรอบรอบซับหรือข้อความบนจอ แล้วแปลทันที แอปจำบริเวณนี้ไว้ใช้ต่อ')
         self.pick_button.clicked.connect(self.pick)
@@ -79,11 +83,19 @@ class QuickBar(QWidget):
         self.auto_button.setCheckable(True)
         self.auto_button.setToolTip('แปลทุกครั้งที่ซับเปลี่ยน')
         self.auto_button.toggled.connect(self.auto_toggled)
+        self.pause_button = QPushButton('พัก')
+        self.pause_button.setCheckable(True)
+        self.pause_button.toggled.connect(self.pause_toggled)
+        self.stop_button = QPushButton('หยุด')
+        self.stop_button.clicked.connect(self.stop_requested)
+        self.region_button = QPushButton('กลางจอ')
+        self.region_button.clicked.connect(self.region_requested)
         close = QPushButton('×')
         close.setObjectName('quickClose')
         close.setToolTip('ปิดแถบลัด จะขึ้นอีกครั้งเมื่อเปิดเกมรอบหน้า หรือกดแสดงในหน้าแปลสด')
         close.clicked.connect(self.dismiss)
-        for button in (self.pick_button, self.translate_button, self.auto_button, close):
+        for button in (self.pick_button, self.region_button, self.translate_button, self.auto_button,
+                       self.pause_button, self.stop_button, close):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             row.addWidget(button)
@@ -113,6 +125,19 @@ class QuickBar(QWidget):
     def show_title(self, text):
         self.title.setText(text)
         self.adjustSize()
+
+    def set_mode(self, running, paused, auto):
+        self.mode = 'พักอยู่' if paused else 'แปลอัตโนมัติ' if auto else 'พร้อมแปล' if running else 'แปลสดปิดอยู่'
+        self.pause_button.blockSignals(True)
+        self.pause_button.setChecked(paused)
+        self.pause_button.setText('แปลต่อ' if paused else 'พัก')
+        self.pause_button.blockSignals(False)
+        self.pause_button.setVisible(running)
+        self.stop_button.setVisible(running)
+        self.translate_button.setEnabled(not paused)
+        self.auto_button.setEnabled(not paused)
+        if not self.notice_timer.isActive():
+            self.show_title(self.mode)
 
     def notice(self, text, milliseconds=5000):
         """Show a short message where the title is, e.g. why live mode could not start."""

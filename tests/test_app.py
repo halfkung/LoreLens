@@ -11,7 +11,7 @@ from unittest.mock import patch
 from PIL import Image
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialogButtonBox, QFileDialog, QMessageBox, QTableWidgetItem
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QMessageBox, QTableWidgetItem
 
 from lorelens.app import GlossaryDialog, Window
 from lorelens.core import LocalClient, NO_TEXT, TranslationResult
@@ -30,9 +30,58 @@ class TestWindow(unittest.TestCase):
     def setUp(self):
         self.directory = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, {'LOCALAPPDATA': self.directory}))
+        self.scan = self.enterContext(patch('lorelens.app.find_installed_games',
+                                            return_value=[InstalledGame('AION 2', 'Steam')]))
         self.window = Window()
         self.addCleanup(self.window.close)
+        self.window.game.setCurrentIndex(self.window.game.findData('aion2'))
         self.window.show()
+
+    def test_no_startup_game_shows_empty_workspace(self):
+        window = Window()
+        self.addCleanup(window.close)
+        self.assertIsNone(window.profile)
+        self.assertEqual(window.game.currentData(), '')
+        window.show_page(2)
+        self.assertEqual(window.pages.currentIndex(), window.empty_index)
+        self.assertEqual(window.library_page.table.rowCount(), 0)
+
+    def test_missing_startup_game_clears_selection_and_retains_saved_notes(self):
+        journal = self.window.journal
+        journal.save_preferences({'game': 'aion2'})
+        journal.library.add_notes('aion2', ['AION note'], '', '2026-12-07')
+        self.scan.return_value = []
+        window = Window()
+        self.addCleanup(window.close)
+        self.assertIsNone(window.profile)
+        self.assertEqual(window.game.findData('aion2'), -1)
+        self.assertEqual(window.library_page.sources.count(), 0)
+        self.assertEqual(window.library_page.table.rowCount(), 0)
+        self.assertEqual(len(journal.library.notes('aion2')), 1)
+
+    def test_refresh_clears_library_and_manual_profile_can_be_reopened(self):
+        window = self.window
+        window.journal.library.add_notes('aion2', ['AION note'], '', '2026-12-07')
+        window.library_page.refresh()
+        window.library_page.excerpt.setPlainText('Earlier source text')
+        window.show_page(2)
+        self.assertEqual(window.library_page.table.rowCount(), 1)
+        with patch('lorelens.game_picker.find_installed_games', return_value=[]), patch.object(GamePicker, 'exec', return_value=0):
+            window.create_game()
+        self.assertIsNone(window.profile)
+        self.assertEqual(window.pages.currentIndex(), window.empty_index)
+        self.assertEqual(window.library_page.table.rowCount(), 0)
+        self.assertEqual(window.library_page.excerpt.toPlainText(), '')
+
+        def select_manually(dialog):
+            dialog.selected_name = 'AION 2'
+            return QDialog.DialogCode.Accepted
+
+        with patch('lorelens.game_picker.find_installed_games', return_value=[]), patch.object(GamePicker, 'exec', select_manually):
+            window.create_game()
+        self.assertEqual(window.profile['id'], 'aion2')
+        self.assertEqual(window.library_page.table.rowCount(), 1)
+        self.assertEqual(window.journal.preferences()['manual_game:aion2'], '1')
 
     def click(self, button):
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
@@ -167,11 +216,25 @@ class TestWindow(unittest.TestCase):
         window.journal.set_game_executable(other, 'ember.exe')
         window.load_game_executables()
         self.assertEqual(window.watcher.games, {'ember.exe': other})
-        window.watcher.entered.emit(other)
+        window.journal.set_live_consent(other, 2, '2026-12-07')
+        with patch('lorelens.live_panel.foreground_exe', return_value=('ember.exe', 42)):
+            window.watcher.entered.emit(other)
         self.assertEqual(window.profile['id'], other)
         self.assertTrue(window.live_page.quick.isVisible())
         window.watcher.left.emit()
         self.assertFalse(window.live_page.quick.isVisible())
+
+    def test_foreground_game_cannot_switch_an_inflight_translation(self):
+        window = self.window
+        other = window.journal.library.add_game('Ember Roads')
+        window.add_game_profile(other, 'Ember Roads')
+        window.source.setPlainText('Wait at the gate.')
+        with patch.object(LocalClient, 'translate_result', return_value=TranslationResult('Wait at the gate.', 'รอที่ประตู')):
+            window.go.click()
+            window.watcher.entered.emit(other)
+            self.wait_for_worker()
+        self.assertEqual(window.profile['id'], 'aion2')
+        self.assertEqual(window.output.toPlainText(), 'รอที่ประตู')
 
     def test_empty_input_warning(self):
         with patch.object(QMessageBox, 'warning') as warning:
@@ -290,6 +353,7 @@ class TestWindow(unittest.TestCase):
             try:
                 window.show()
                 self.assertIn('เปิดไฟล์ข้อมูลในเครื่องไม่ได้', window.status.text())
+                window.game.setCurrentIndex(window.game.findData('aion2'))
                 self.assertFalse(window.glossary.isEnabled())
                 window.source.setPlainText('Wait here.')
                 with patch('lorelens.app.LocalClient.translate_result', return_value=TranslationResult('Wait here.', 'รอที่นี่')):

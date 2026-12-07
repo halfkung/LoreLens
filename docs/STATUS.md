@@ -9,7 +9,7 @@
 | M2 | Profiles and reviewed reference library implemented and tested | Real public sources can be imported on user request |
 | M3 | Removed 2026-12-06 at the user's direction; only a three-line in-memory scene context remains | — |
 | M4 | Standalone UI, settings, diagnostics and Windows ZIP verified | Expand real-game quality coverage with normal use |
-| Live | Hotkey and automatic live translation with floating Thai caption, verified on a simulated game | User test in AION 2, FPS measurement |
+| Live | Capture, focus, subtitle ordering and onboarding fixes implemented after the v0.9.0 review | Verify the updated build with a native test window and then an AION 2 playtest |
 
 ## Project setup history
 
@@ -311,4 +311,43 @@
 ### Not verified
 
 - AION 2 itself (its exe name, anti-cheat response to the foreground check, whether the bar shows over its borderless window) and exclusive fullscreen, where no top-most window can be shown.
+
+## 2026-12-07 Astra review of v0.9.0
+
+Reviewed commit `20bf520`. Local HEAD matched the output of `git ls-remote origin refs/heads/main 'refs/tags/*0.9.0*'`. The remote returned main only. The Python package, the Windows distribution's VERSION.txt and this machine's installed-program registry entry all reported 0.9.0.
+
+### Verified
+
+- Ran `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` on Windows with Python 3.12.10. All 134 tests passed in 18.689 s. `.\.venv\Scripts\python.exe -m compileall -q lorelens tests` passed. The following additional checks used temporary application data.
+- The native Qt desktop opened on the live page. At 1160×780 the page fit without scrolling. At 740×600 it required 609 logical pixels of vertical scrolling and 5 horizontally. On first launch the main action was enabled even while the heading said to select an area first.
+- The text page with real local `gemma4:e2b` translated “Do not open the gate.” as “อย่าเปิดประตู” in 1.28 s, including UI dispatch and result display. The same model read the full saved AION 2 “The Last War…” frame in 1.19 s. On that 1906×1066 image the default lower subtitle rectangle contained only black pixels. Running that crop through the normal image pipeline returned no text. These isolated observations do not measure live-game latency.
+
+### Open findings
+
+| Priority | Observed behavior | Next verification |
+| --- | --- | --- |
+| P1 | The desktop region picker runs before consent. Its implementation snapshots every monitor in full, including when selection is subsequently cancelled. A native Qt test with a picker spy observed one invocation and zero consent prompts on a fresh profile. | Select with a transparent rectangle, request per-game consent before reading pixels and assert no capture on cancel. |
+| P1 | When the tracked game loses focus, only the quick bar hides. A synthetic capture probe still received a grab after focus loss and a game-closed event with automatic mode enabled. | Pause capture, hotkeys and caption display on focus loss, then end the session on game exit. Verify switching directly between two tracked games. |
+| P1 | With an inference held in flight and two stable blank frames supplied, the live session cleared the caption and then displayed the delayed old result. | Discard work for superseded frames before displaying or adding it to scene context. |
+| P1 | A foreground-game event switches profiles despite the disabled game selector during a manual translation. Completing the original request displayed the first game's line and added it to the second game's recent context. | Defer automatic switching while busy or bind result delivery to the originating game and scene. |
+| P2 | The first quick-bar consent prompt activates LoreLens. A focus probe observed translation capture requested before game focus was restored. | Return focus to the original game window and verify it is foreground before requesting the first frame. |
+| P2 | The empty game-window picker asks the player to refresh but provides no refresh action. Accept closes the dialog with no chosen window. | Provide refresh in place and enable confirmation only for a real selection. |
+
+For a first cutscene, offer a center-title preset alongside the existing lower preset and make the main action resolve the first missing setup step. Keep the current live state and a pause/stop action accessible from the game. Verify the transition from the center title card to lower dialogue using the saved opening frames. Real-game overlay compatibility and FPS remain unverified. This review changed documentation only.
+
+## 2026-12-07 live capture and onboarding fixes
+
+- The region picker now draws a transparent selection frame. It reads no pixels. The updated live notice requires one new confirmation per game. Capture and live hotkeys require the associated executable to be foreground. The live session pauses when it loses focus and ends when the tracked game exits. After a quick-bar drag, immediate translation requires the original game window to regain focus.
+- Confirmed changes, blank frames, region changes and pauses invalidate older work. Old results stay out of the caption and scene context. Automatic profile changes preserve open translation work and drafts.
+- The main button guides model setup, consent, subtitle area and window association, then arms automatic translation. The window picker refreshes in place. The quick bar switches between the center and lower presets and exposes pause, resume and stop.
+- The native Windows UI fit at 1160×780 without scrolling. At 740×600 the columns stacked with vertical scrolling. In a native selector-cancel check, the selector returned without ever calling `QScreen.grabWindow`.
+- Real local `gemma4:e2b` translated the saved AION 2 opening card through the center preset in 1.6 s and the following dialogue through the lower preset in 1.1 s. The Windows app rendered the caption and retained `Bulwark`. The test supplied saved frames and simulated game focus and exit. These timings cover the individual model jobs.
+- `python -m unittest discover -s tests -v` passed 139 tests. `python -m compileall -q lorelens tests` passed. Foreground behavior in a real game and FPS remain open. The attempt to foreground a separate synthetic Windows process did not reach the live capture path because another app remained foreground.
+
+### Game selection after uninstall
+
+- With no saved startup selection, or when the saved game is absent from Steam and Epic discovery, LoreLens opens to **ยังไม่ได้เลือกเกม**. The game picker refreshes the installed list. Returning to an idle workspace also checks the selected installation. A profile explicitly added by name stays available for games outside supported launchers and for saved screenshots.
+- Clearing the selection stops the live session and clears the previous game's workspace, library rows, sources and excerpt from view. Notes and glossary remain in the local database. Choosing the same game by name reopens its profile.
+- Native Windows verification used a temporary database with a saved AION 2 preference and a simulated missing installation. The library opened empty, selecting the title by name restored its saved note, and local `gemma4:e2b` translated “Do not open the gate.” as “อย่าเปิดประตู”. The removal scenario used simulated discovery results.
+- `python -m unittest discover -s tests -v` passed 142 tests. `python -m compileall -q lorelens tests` passed.
 

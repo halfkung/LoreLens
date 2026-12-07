@@ -267,7 +267,9 @@ class LibraryPanel(QWidget):
         self.profile = profile or {}
         self.url.clear()
         self.note.clear()
+        self.excerpt.clear()
         self.permission.setChecked(False)
+        self.setEnabled(self.store is not None and game is not None)
         self.status.setText('เริ่มจากขั้นที่ 1 ด้านซ้าย โน้ตร่างจะขึ้นในตารางด้านขวาให้ตรวจก่อนอนุมัติ')
         self.source_changed()
         self.load_sources()
@@ -275,7 +277,7 @@ class LibraryPanel(QWidget):
 
     def load_sources(self):
         self.sources.clear()
-        if self.store is None:
+        if self.store is None or self.game is None:
             return
         try:
             saved = self.journal.game_sources(self.game)
@@ -514,7 +516,7 @@ class LibraryPanel(QWidget):
         self.table.blockSignals(True)
         self.table.setRowCount(0)
         try:
-            notes = self.store.notes(self.game) if self.store is not None else []
+            notes = self.store.notes(self.game) if self.store is not None and self.game is not None else []
         except sqlite3.Error as error:
             self.status.setText(str(error))
             notes = []

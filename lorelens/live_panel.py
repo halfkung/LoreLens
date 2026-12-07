@@ -4,7 +4,7 @@ import sqlite3
 from datetime import date
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QEventLoop, QSize, QTimer, Qt, Signal
+from PySide6.QtCore import QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
@@ -13,18 +13,19 @@ from PySide6.QtWidgets import (
 
 from .appearance import card, keycap, page_header, set_state, step_marker
 from .core import LocalClient
-from .game_watch import foreground_window, restore_foreground, visible_windows
+from .game_watch import foreground_exe, restore_foreground, visible_windows
 from .hotkeys import DEFAULT_HOTKEYS, HOTKEY_NAMES, GlobalHotkeys, native_hotkey
 from .live import LiveSession, global_area, grab_area, screen_area, screen_named
 from .overlay import FONT_SIZES, CaptionOverlay
 from .quick_bar import QuickBar
 from .screen_picker import pick_screen_region
 
-NOTICE_VERSION = 1
+NOTICE_VERSION = 2
 SIZE_LABELS = {'small': 'เล็ก', 'medium': 'กลาง', 'large': 'ใหญ่'}
 # Most games put cutscene subtitles in a band above the bottom edge, centred. A starting point for games that
 # open straight into a cutscene, before there is a chance to pick the area.
 DEFAULT_REGION = (0.12, 0.78, 0.88, 0.95)
+CENTER_REGION = (0.12, 0.35, 0.88, 0.66)
 
 
 def policy_links(profile):
@@ -149,7 +150,7 @@ class HotkeyDialog(QDialog):
 class GameWindowDialog(QDialog):
     """Pick the game's window once, so LoreLens knows the game's program file name."""
 
-    def __init__(self, parent, windows, current=None):
+    def __init__(self, parent, list_windows, current=None):
         super().__init__(parent)
         self.setWindowTitle('เลือกหน้าต่างเกม')
         self.resize(520, 380)
@@ -161,6 +162,28 @@ class GameWindowDialog(QDialog):
         hint.setWordWrap(True)
         layout.addWidget(hint)
         self.list = QListWidget()
+        self.list_windows = list_windows
+        self.list.itemDoubleClicked.connect(lambda _: self.accept_selection())
+        layout.addWidget(self.list, 1)
+        buttons = QDialogButtonBox()
+        self.use = buttons.addButton('ใช้หน้าต่างนี้', QDialogButtonBox.ButtonRole.AcceptRole)
+        self.use.setObjectName('primary')
+        refresh = buttons.addButton('รีเฟรช', QDialogButtonBox.ButtonRole.ActionRole)
+        refresh.clicked.connect(lambda: self.reload(self.chosen()))
+        self.forget = buttons.addButton('เลิกจำเกมนี้', QDialogButtonBox.ButtonRole.DestructiveRole)
+        self.forget.setVisible(current is not None)
+        buttons.addButton('ยกเลิก', QDialogButtonBox.ButtonRole.RejectRole)
+        self.forget_chosen = False
+        self.forget.clicked.connect(self.forget_game)
+        buttons.accepted.connect(self.accept_selection)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.list.currentItemChanged.connect(lambda *_: self.use.setEnabled(self.chosen() is not None))
+        self.reload(current)
+
+    def reload(self, current):
+        self.list.clear()
+        windows = self.list_windows()
         for title, exe in windows:
             item = QListWidgetItem(f'{title}  ·  {exe}')
             item.setData(Qt.ItemDataRole.UserRole, exe)
@@ -168,20 +191,14 @@ class GameWindowDialog(QDialog):
             if exe == current:
                 self.list.setCurrentItem(item)
         if not windows:
-            self.list.addItem('ไม่พบหน้าต่างโปรแกรมอื่น เปิดเกมแล้วกดรีเฟรช')
-        self.list.itemDoubleClicked.connect(lambda _: self.accept())
-        layout.addWidget(self.list, 1)
-        buttons = QDialogButtonBox()
-        use = buttons.addButton('ใช้หน้าต่างนี้', QDialogButtonBox.ButtonRole.AcceptRole)
-        use.setObjectName('primary')
-        self.forget = buttons.addButton('เลิกจำเกมนี้', QDialogButtonBox.ButtonRole.DestructiveRole)
-        self.forget.setVisible(current is not None)
-        buttons.addButton('ยกเลิก', QDialogButtonBox.ButtonRole.RejectRole)
-        self.forget_chosen = False
-        self.forget.clicked.connect(self.forget_game)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+            item = QListWidgetItem('เปิดเกมแล้วกดรีเฟรช')
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.list.addItem(item)
+        self.use.setEnabled(self.chosen() is not None)
+
+    def accept_selection(self):
+        if self.chosen() is not None:
+            self.accept()
 
     def forget_game(self):
         self.forget_chosen = True
@@ -199,7 +216,7 @@ class CaptionBox(QPlainTextEdit):
         return QSize(320, 80)
 
 
-def step_row(number, title):
+def step_row(number, title, *, actions_below=False):
     """A numbered setup step: marker, title, detail text and a place for buttons."""
     row = QHBoxLayout()
     row.setSpacing(12)
@@ -209,6 +226,7 @@ def step_row(number, title):
     text.setSpacing(1)
     name = QLabel(title)
     name.setObjectName('stepTitle')
+    name.setWordWrap(True)
     text.addWidget(name)
     detail = QLabel()
     detail.setObjectName('stepDetail')
@@ -217,13 +235,21 @@ def step_row(number, title):
     row.addLayout(text, 1)
     actions = QHBoxLayout()
     actions.setSpacing(6)
-    row.addLayout(actions)
+    if actions_below:
+        column = QVBoxLayout()
+        column.setSpacing(5)
+        column.addLayout(row)
+        column.addLayout(actions)
+        row = column
+    else:
+        row.addLayout(actions)
     return row, marker, detail, actions
 
 
 class LivePanel(QWidget):
     state = Signal(str, str)
     executables_changed = Signal()
+    settings_requested = Signal()
     window_dialog = GameWindowDialog
     consent_dialog = LiveConsentDialog
 
@@ -245,7 +271,10 @@ class LivePanel(QWidget):
             except sqlite3.Error:
                 saved = {}
             self.bindings.update({name: key for name, key in saved.items() if name in DEFAULT_HOTKEYS})
-        self.session = LiveSession(self.grab, self.make_job, self.warm_job, self)
+        self.user_paused = False
+        self.picking = False
+        self.session = LiveSession(self.grab, self.make_job, self.warm_job, self,
+                                   can_capture=self.capture_allowed)
         self.overlay = CaptionOverlay()
         self.overlay.moved.connect(self.save_overlay_position)
         self.hotkeys = GlobalHotkeys(self)
@@ -271,6 +300,7 @@ class LivePanel(QWidget):
         text.addWidget(self.pill, 0, Qt.AlignmentFlag.AlignLeft)
         self.big_state = QLabel()
         self.big_state.setObjectName('bigState')
+        self.big_state.setWordWrap(True)
         text.addWidget(self.big_state)
         self.next_hint = QLabel()
         self.next_hint.setObjectName('hint')
@@ -311,16 +341,20 @@ class LivePanel(QWidget):
         right.setSpacing(14)
 
         setup, steps = card('เตรียมครั้งแรก')
-        row, self.region_marker, self.region_label, actions = step_row(1, 'บริเวณซับบนจอ')
+        row, self.region_marker, self.region_label, actions = step_row(1, 'บริเวณซับบนจอ', actions_below=True)
         self.pick = QPushButton('เลือกบนจอ')
-        self.pick.setToolTip('LoreLens จะย่อลง จอจะหยุดภาพให้ลากกรอบรอบซับในเกม (ระหว่างเล่นกด Ctrl+Alt+R)')
+        self.pick.setToolTip('ลากกรอบรอบซับบนจอ (ระหว่างเล่นกด Ctrl+Alt+R)')
         self.pick.clicked.connect(lambda: self.pick_region())
         self.preset = QPushButton('ซับกลางล่างจอ')
         self.preset.setObjectName('ghost')
         self.preset.setToolTip('ใช้แถบกลางล่างของจอหลัก เหมาะกับเกมที่เข้าคัตซีนทันทีจนเลือกบริเวณไม่ทัน')
-        self.preset.clicked.connect(self.use_default_region)
+        self.preset.clicked.connect(lambda: self.use_default_region())
         actions.addWidget(self.pick)
         actions.addWidget(self.preset)
+        self.center = QPushButton('ข้อความกลางจอ')
+        self.center.setObjectName('ghost')
+        self.center.clicked.connect(lambda: self.use_default_region(CENTER_REGION))
+        actions.addWidget(self.center)
         steps.addLayout(row)
         row, self.consent_marker, self.consent_label, actions = step_row(2, 'ยืนยันความเสี่ยงของเกมนี้')
         self.revoke = QPushButton('ยกเลิก')
@@ -427,20 +461,24 @@ class LivePanel(QWidget):
         layout.addWidget(self.status)
 
         self.session.shown.connect(self.show_result)
-        self.session.cleared.connect(self.overlay.clear_caption)
+        self.session.cleared.connect(self.clear_caption)
         self.session.status.connect(self.status.setText)
         self.session.auto_changed.connect(self.auto_changed)
         self.session.running_changed.connect(self.refresh)
+        self.session.paused_changed.connect(self.refresh)
+        self.session.paused_changed.connect(self.update_live_hotkeys)
         self.quick = QuickBar()
         self.quick.pick.connect(self.quick_pick)
         self.quick.translate.connect(self.quick_translate)
         self.quick.auto_toggled.connect(self.quick_auto)
+        self.quick.pause_toggled.connect(self.set_user_paused)
+        self.quick.stop_requested.connect(self.stop)
+        self.quick.region_requested.connect(self.switch_preset)
         self.quick.dismissed.connect(self.quick_dismissed)
         self.quick.moved.connect(self.save_quick_position)
         self.session.busy.connect(self.quick.set_busy)
         self.quick_settings = {'enabled': True, 'position': None}
         self.quick_closed_for = None
-        self.game_in_front = False
         if self.journal is not None:
             try:
                 self.quick_settings = self.journal.quick_bar()
@@ -455,6 +493,7 @@ class LivePanel(QWidget):
     # Game and stored settings
     def set_game(self, game, name, profile=None):
         self.stop()
+        self.quick.hide()
         self.adjust.setChecked(False)
         self.game, self.game_name, self.profile = game, name, profile or {}
         self.region = None
@@ -515,29 +554,46 @@ class LivePanel(QWidget):
         self.window_label.setToolTip('แถบลัดจะขึ้นเมื่อเกมนี้อยู่หน้าจอ' if exe else
                                      'เปิดเกมไว้ก่อน แล้วกดเลือกหน้าต่างเกม')
         set_state(self.window_marker, 'ok' if exe else 'off')
-        self.choose_window.setEnabled(self.journal is not None)
+        self.choose_window.setEnabled(self.journal is not None and not running)
         self.revoke.setEnabled(not running)
         self.pick.setEnabled(self.journal is not None)
         self.preset.setEnabled(self.journal is not None)
-        self.now.setEnabled(running)
+        self.now.setEnabled(running and not self.session.paused)
         self.auto.setEnabled(running)
-        self.adjust.setEnabled(self.region is not None)
+        self.adjust.setEnabled(bool(region and consent))
+        self.center.setEnabled(self.journal is not None)
+        self.show_quick.setEnabled(bool(consent and exe))
         self.reset_position.setEnabled(self.region is not None and self.overlay_settings['position'] is not None)
-        self.start_button.setText('หยุดแปลสด' if running else 'เริ่มแปลสด')
+        self.start_button.setEnabled(self.journal is not None)
+        self.start_button.setText('หยุดแปลสด' if running else 'เตรียมแปลก่อนเล่น')
         set_state(self.start_button, 'live' if running else 'off')
         set_state(self.hero, 'live' if running else 'off')
         keys = self.bindings
-        if running and self.session.auto:
+        if running and self.user_paused:
+            pill, big, hint = 'พักอยู่', 'พักการแปล', 'กลับไปที่เกม แล้วกดแปลต่อบนแถบลัด'
+        elif running and self.session.paused:
+            pill, big, hint = 'รอเกม', 'รอให้เกมอยู่ด้านหน้า', 'เปิดเกมหรือสลับกลับไปที่หน้าต่างเกมเพื่อแปลต่อ'
+        elif running and self.session.auto:
             pill, big, hint = 'แปลอัตโนมัติ', 'กำลังแปลสด', f'แปลเมื่อซับเปลี่ยน · {keys["auto"]} ปิดอัตโนมัติ'
         elif running:
             pill, big, hint = 'เปิดอยู่', 'กำลังแปลสด', (f'กด {keys["translate"]} เพื่อแปลซับ หรือ {keys["auto"]} '
                                                          'ให้แปลอัตโนมัติ')
-        elif not region:
-            pill, big, hint = 'ยังไม่พร้อม', 'เลือกบริเวณซับก่อน', 'ทำขั้นที่ 1 ด้านล่าง แล้วกดเริ่มแปลสด'
         elif not self.model_source():
             pill, big, hint = 'ยังไม่พร้อม', 'ยังไม่มีโมเดล', 'เปิด Ollama แล้วตรวจโมเดลในหน้าตั้งค่า'
+            self.start_button.setText('ตรวจโมเดล')
+        elif not consent:
+            pill, big, hint = 'ตั้งค่าครั้งแรก', 'เตรียมแปลระหว่างเล่น', 'อ่านนโยบายและยืนยันสำหรับเกมนี้'
+        elif not region:
+            pill, big, hint = 'ตั้งค่าครั้งแรก', 'เลือกตำแหน่งซับ', 'เลือกกรอบที่ตรงกับฉาก หรือใช้ซับล่างเป็นค่าเริ่มต้น'
+            self.start_button.setText('ใช้ซับล่าง')
+        elif not exe:
+            pill, big, hint = 'ตั้งค่าครั้งแรก', 'จดจำหน้าต่างเกม', 'เปิดเกมหนึ่งครั้งแล้วเลือกหน้าต่าง เพื่อให้แอปแปลเฉพาะตอนอยู่ในเกม'
+            self.start_button.setText('เลือกหน้าต่างเกม')
         else:
-            pill, big, hint = 'พร้อม', 'พร้อมแปลสด', 'เปิดเกมให้มีซับขึ้น แล้วกดเริ่มแปลสด'
+            pill, big, hint = 'พร้อม', 'พร้อมรอเกม', 'เปิดเกมได้เลยหลังเริ่ม เมื่อเกมอยู่ด้านหน้า แอปจะแปลอัตโนมัติ'
+            self.start_button.setText('รอเกมและแปลอัตโนมัติ')
+        self.quick.set_mode(running, self.user_paused, self.session.auto)
+        self.quick.region_button.setText('ซับล่าง' if self.region and self.region[1] == CENTER_REGION else 'กลางจอ')
         self.pill.setText(pill)
         set_state(self.pill, 'live' if running else ('ok' if pill == 'พร้อม' else 'warn'))
         self.big_state.setText(big)
@@ -548,13 +604,16 @@ class LivePanel(QWidget):
     def pick_region(self, from_hotkey=False):
         """Let the user drag the subtitle area. From the game (hotkey or quick bar) LoreLens stays where it is and
         gives focus back to the game afterwards. Returns True when an area was chosen."""
-        if self.journal is None or self.game is None:
+        if self.journal is None or self.game is None or self.picking:
             return False
         window = self.window()
-        previous = foreground_window() if from_hotkey else None
+        previous = self.game_foreground() if from_hotkey else None
+        if from_hotkey and (not previous or self.consent() is None):
+            return False
+        self.picking = True
+        self.sync_focus()
         if not from_hotkey:
             window.showMinimized()
-            self.wait(350)
         try:
             chosen = pick_screen_region()
         finally:
@@ -563,35 +622,35 @@ class LivePanel(QWidget):
             else:
                 window.showNormal()
                 window.activateWindow()
+            self.picking = False
+            self.sync_focus()
         if chosen is None:
             self.status.setText('ยกเลิกการเลือกบริเวณซับ')
             return False
-        self.save_region(*chosen, 'จำบริเวณซับแล้ว')
-        return True
+        return self.save_region(*chosen, 'จำบริเวณซับแล้ว')
 
-    def use_default_region(self):
-        screen = QGuiApplication.primaryScreen()
-        self.save_region(screen.name(), DEFAULT_REGION,
-                         f'ใช้แถบซับกลางล่างจอแล้ว ถ้าซับในเกมอยู่ที่อื่น กด {self.bindings["region"]} '
-                         'ระหว่างเล่นเพื่อเลือกใหม่')
+    def use_default_region(self, region=DEFAULT_REGION):
+        screen = (screen_named(self.region[0]) if self.region else None) or QGuiApplication.primaryScreen()
+        name = 'ข้อความกลางจอ' if region == CENTER_REGION else 'ซับกลางล่างจอ'
+        return self.save_region(screen.name(), region, f'ใช้{name} · กด {self.bindings["region"]} เพื่อเลือกใหม่')
+
+    def switch_preset(self):
+        region = DEFAULT_REGION if self.region and self.region[1] == CENTER_REGION else CENTER_REGION
+        if self.game_foreground() and self.consent():
+            self.use_default_region(region)
 
     def save_region(self, screen, region, message):
         try:
             self.journal.set_live_region(self.game, screen, region)
         except (ValueError, sqlite3.Error) as error:
             self.status.setText(f'จำบริเวณซับไม่สำเร็จ · {error}')
-            return
+            return False
         self.region = (screen, tuple(region))
         self.session.area_changed()
         self.update_overlay_target()
         self.status.setText(message)
         self.refresh()
-
-    @staticmethod
-    def wait(milliseconds):
-        loop = QEventLoop()
-        QTimer.singleShot(milliseconds, loop.quit)
-        loop.exec()
+        return True
 
     def update_overlay_target(self):
         screen = screen_named(self.region[0]) if self.region else None
@@ -625,23 +684,48 @@ class LivePanel(QWidget):
         self.update_overlay_target()
 
     def adjust_overlay(self, enabled):
-        if enabled and self.region is None:
+        if enabled and (self.region_text() is None or self.consent() is None):
             self.adjust.setChecked(False)
             return
         self.adjust.setText('วางตรงนี้' if enabled else 'ลากย้ายตำแหน่ง')
         self.update_overlay_target()
         self.overlay.set_adjusting(enabled)
+        self.sync_focus()
         if enabled:
             self.status.setText('ลากกรอบซับไทยบนจอไปวางตรงที่ต้องการ แล้วกด "วางตรงนี้"')
 
     def overlay_visibility_changed(self, visible):
         if not visible:
             self.overlay.clear_caption()
-        elif self.thai.toPlainText():
+        elif self.capture_allowed() and not self.session.paused and self.thai.toPlainText():
             self.overlay.show_caption(self.thai.toPlainText())
+
+    def clear_caption(self):
+        self.overlay.clear_caption()
+        self.thai.clear()
+        self.source.clear()
+        self.source.hide()
+
+    def game_foreground(self):
+        exe, hwnd = foreground_exe()
+        return hwnd if exe and exe == self.game_executable() else None
+
+    def capture_allowed(self):
+        return (self.session.running and not self.picking and not self.overlay.adjusting
+                and bool(self.game_foreground()))
+
+    def sync_focus(self):
+        self.session.set_paused(self.user_paused or not self.capture_allowed())
+
+    def set_user_paused(self, paused):
+        self.user_paused = paused
+        self.sync_focus()
+        self.refresh()
 
     # Running
     def grab(self):
+        if not self.capture_allowed() or self.session.paused:
+            raise ValueError('รอให้หน้าต่างเกมอยู่ด้านหน้า')
         if self.region is None:
             raise ValueError('ยังไม่ได้เลือกบริเวณซับ')
         screen = screen_named(self.region[0])
@@ -669,12 +753,24 @@ class LivePanel(QWidget):
     def toggle_running(self):
         if self.session.running:
             self.stop()
-        else:
-            self.start_live()
+            return
+        if not self.model_source():
+            self.settings_requested.emit()
+            return
+        if self.consent() is None and not self.ask_consent():
+            return
+        if not self.region_text():
+            self.use_default_region()
+        elif not self.game_executable():
+            self.choose_game_window()
+        elif self.start_live():
+            self.session.set_auto(True)
+            if self.session.paused:
+                self.status.setText('พร้อมรอเกม · จะเริ่มแปลเมื่อเกมอยู่ด้านหน้า')
+        self.refresh()
 
-    def start_live(self, from_game=False):
-        """Start live mode. Returns True when it is running. From the quick bar, LoreLens comes to the front only
-        when it must ask something (the first-time consent)."""
+    def start_live(self):
+        """Arm live mode, leaving capture paused until the selected game is foreground."""
         if self.session.running:
             return True
         if self.region is None:
@@ -686,30 +782,25 @@ class LivePanel(QWidget):
         if not self.model_source():
             self.status.setText('ยังไม่มีโมเดล Gemma ที่รองรับ ติดตั้งแล้วกดตรวจอีกครั้งในหน้าตั้งค่า')
             return False
-        if self.consent() is None:
-            if from_game:
-                window = self.window()
-                window.showNormal()
-                window.raise_()
-                window.activateWindow()
-            if not self.ask_consent():
-                self.status.setText('ยังไม่ได้เปิดแปลสด')
-                return False
+        if self.consent() is None or not self.game_executable():
+            self.status.setText('ยืนยันความเสี่ยงและเลือกหน้าต่างเกมในหน้าแปลสด')
+            return False
         self.adjust.setChecked(False)
         self.update_overlay_target()
-        self.session.start()
-        self.register_hotkeys()
+        self.session.start(paused=not self.game_foreground())
+        self.update_live_hotkeys()
         self.refresh()
         return True
 
     def ask_consent(self):
+        game = self.game
         dialog = self.consent_dialog(self, self.game_name, self.profile)
         accepted = dialog.exec() == QDialog.DialogCode.Accepted and dialog.accept_risk.isChecked()
         dialog.deleteLater()
-        if not accepted:
+        if not accepted or game != self.game:
             return False
         try:
-            self.journal.set_live_consent(self.game, NOTICE_VERSION, date.today().isoformat())
+            self.journal.set_live_consent(game, NOTICE_VERSION, date.today().isoformat())
         except (AttributeError, sqlite3.Error) as error:
             self.status.setText(f'บันทึกการยืนยันไม่สำเร็จ · {error}')
             return False
@@ -724,9 +815,13 @@ class LivePanel(QWidget):
             self.status.setText(f'ยกเลิกการยืนยันไม่สำเร็จ · {error}')
             return
         self.status.setText('ยกเลิกการยืนยันแล้ว จะถามอีกครั้งเมื่อกดเริ่มแปลสด')
+        self.quick.hide()
+        self.adjust.setChecked(False)
         self.refresh()
 
     def stop(self):
+        self.user_paused = False
+        self.adjust.setChecked(False)
         self.session.stop()
         self.hotkeys.unregister()
         self.auto.blockSignals(True)
@@ -751,7 +846,7 @@ class LivePanel(QWidget):
         self.thai.setPlainText(result.translation)
         self.source.setText(result.source)
         self.source.setVisible(bool(result.source))
-        if self.show_overlay.isChecked():
+        if self.show_overlay.isChecked() and self.capture_allowed() and not self.session.paused:
             self.overlay.show_caption(result.translation)
         if not reused:
             messages = [f'แปลใน {seconds:.1f} วินาที']
@@ -787,6 +882,13 @@ class LivePanel(QWidget):
         else:
             self.show_key_status('')
 
+    def update_live_hotkeys(self, *_):
+        if self.session.running and not self.session.paused:
+            self.register_hotkeys()
+        else:
+            self.hotkeys.unregister()
+            self.show_key_status('')
+
     def edit_hotkeys(self):
         dialog = HotkeyDialog(self, self.bindings)
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
@@ -804,11 +906,12 @@ class LivePanel(QWidget):
                 return
         self.bindings = dict(bindings)
         self.show_keys()
-        if self.session.running:
-            self.register_hotkeys()
+        self.update_live_hotkeys()
         self.refresh()
 
     def on_hotkey(self, name):
+        if self.session.paused or not self.capture_allowed():
+            return
         if name == 'translate':
             self.session.translate_now()
         elif name == 'auto':
@@ -830,12 +933,15 @@ class LivePanel(QWidget):
             return None
 
     def choose_game_window(self):
-        dialog = self.window_dialog(self, visible_windows(), self.game_executable())
+        game = self.game
+        dialog = self.window_dialog(self, visible_windows, self.game_executable())
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         forget, exe = dialog.forget_chosen, dialog.chosen()
         dialog.deleteLater()
-        if not accepted or not forget and exe is None:
+        if not accepted or game != self.game or not forget and exe is None:
             return
+        if self.session.running:
+            self.stop()
         try:
             self.journal.set_game_executable(self.game, None if forget else exe)
         except (ValueError, sqlite3.Error) as error:
@@ -847,16 +953,21 @@ class LivePanel(QWidget):
         self.refresh()
 
     def set_game_in_front(self, in_front):
-        self.game_in_front = in_front
+        self.sync_focus()
         if in_front:
             self.show_quick_bar()
         else:
+            self.adjust.setChecked(False)
             self.quick.hide()
 
     def show_quick_bar(self, force=False):
         if force:
             self.quick_closed_for = None
+            self.quick_enabled.setChecked(True)
+            self.status.setText('แถบลัดจะแสดงเมื่อกลับไปที่เกม')
         elif not self.quick_settings['enabled'] or self.quick_closed_for == self.game:
+            return
+        if not self.game_foreground() or self.consent() is None or self.picking:
             return
         screen = (screen_named(self.region[0]) if self.region else None) or QGuiApplication.primaryScreen()
         self.quick.set_auto(self.session.auto)
@@ -865,6 +976,8 @@ class LivePanel(QWidget):
     def game_closed(self, game):
         if self.quick_closed_for == game:
             self.quick_closed_for = None
+        if game == self.game and self.session.running:
+            self.stop()
 
     def quick_dismissed(self):
         self.quick_closed_for = self.game
@@ -875,6 +988,8 @@ class LivePanel(QWidget):
         self.save_quick()
         if not enabled:
             self.quick.hide()
+        else:
+            self.show_quick_bar()
 
     def save_quick_position(self, x, y):
         self.quick_settings['position'] = (x, y)
@@ -888,14 +1003,25 @@ class LivePanel(QWidget):
                 self.status.setText(f'จำการตั้งค่าแถบลัดไม่สำเร็จ · {error}')
 
     def quick_start(self):
-        if self.start_live(from_game=True):
+        if not self.game_foreground():
+            self.quick.notice('กลับไปที่หน้าต่างเกมก่อนแปล')
+            return False
+        if self.start_live():
             return True
         self.quick.notice(self.status.text())
         return False
 
     def quick_pick(self):
-        if self.pick_region(from_hotkey=True) and self.quick_start():
-            self.session.translate_now()
+        previous = self.game_foreground()
+        if not previous or not self.pick_region(from_hotkey=True):
+            return
+        if self.game_foreground() != previous:
+            self.quick.notice('จำกรอบแล้ว · กลับไปที่หน้าต่างเกมก่อนแปล')
+            return
+        if self.quick_start():
+            self.sync_focus()
+            if not self.session.paused:
+                self.session.translate_now()
 
     def quick_translate(self):
         if self.region is None:

@@ -186,8 +186,26 @@ class TestLiveSession(unittest.TestCase):
         session.translate_now()
         session.translate_now()
         release.set()
-        self.wait_for(lambda: len(self.calls) == 2 and session.worker is None and len(self.shown) == 2)
-        self.assertEqual([text for text, _ in self.shown], ['หนึ่ง', 'สาม'])
+        self.wait_for(lambda: len(self.calls) == 2 and session.worker is None)
+        self.assertEqual([text for text, _ in self.shown], ['สาม'])
+        self.assertEqual(self.recents[1], ())
+
+    def test_blank_discards_inflight_caption_and_queued_frame(self):
+        release = threading.Event()
+        blank = Image.new('RGB', (300, 60), 'black')
+        session, _ = self.make([scene(LINE), scene('Second line.'), blank, blank],
+                               [TranslationResult(LINE, 'ซับเก่า')], delay=release)
+        session.start()
+        session.translate_now()
+        session.translate_now()
+        self.assertIsNotNone(session.pending)
+        session.set_auto(True)
+        self.wait_for(lambda: bool(self.cleared))
+        release.set()
+        self.wait_for(lambda: session.worker is None)
+        self.assertIsNone(session.pending)
+        self.assertEqual(self.shown, [])
+        self.assertEqual(len(session.recent), 0)
 
     def test_stop_discards_a_late_result_and_errors_stop_auto(self):
         release = threading.Event()
@@ -359,6 +377,9 @@ class TestLivePanel(unittest.TestCase):
         self.panel.set_game('aion2', 'AION 2', self.profile)
         screen = QApplication.primaryScreen()
         self.journal.set_live_region('aion2', screen.name(), (0.1, 0.7, 0.9, 0.9))
+        self.journal.set_game_executable('aion2', 'sample.exe')
+        self.front = self.enterContext(patch('lorelens.live_panel.foreground_exe', return_value=('sample.exe', 42)))
+        self.panel.session.warm = None
         self.panel.set_game('aion2', 'AION 2', self.profile)
 
     def fake_dialog(self, accept):
@@ -381,7 +402,7 @@ class TestLivePanel(unittest.TestCase):
         self.panel.consent_dialog = self.fake_dialog(True)
         self.panel.start_button.click()
         self.assertTrue(self.panel.session.running)
-        self.assertEqual(self.journal.live_consent('aion2')['version'], 1)
+        self.assertEqual(self.journal.live_consent('aion2')['version'], 2)
         self.assertEqual(len(self.panel.hotkeys.ids), 4)
         self.panel.start_button.click()
         self.assertFalse(self.panel.session.running)
@@ -391,12 +412,12 @@ class TestLivePanel(unittest.TestCase):
         self.assertIsNone(self.journal.live_consent('aion2'))
 
     def test_start_requires_a_region_and_switching_game_stops(self):
-        self.journal.set_live_consent('aion2', 1, '2026-12-07')
+        self.journal.set_live_consent('aion2', 2, '2026-12-07')
         self.journal.set_live_region('aion2', None, None)
         self.panel.set_game('aion2', 'AION 2', self.profile)
         self.panel.start_button.click()
         self.assertFalse(self.panel.session.running)
-        self.assertIn('เลือกบริเวณซับ', self.panel.status.text())
+        self.assertIsNotNone(self.journal.live_region('aion2'), 'the main action sets the default area')
         self.journal.set_live_region('aion2', QApplication.primaryScreen().name(), (0.1, 0.7, 0.9, 0.9))
         self.panel.set_game('aion2', 'AION 2', self.profile)
         self.panel.start_button.click()
@@ -405,8 +426,10 @@ class TestLivePanel(unittest.TestCase):
         self.assertFalse(self.panel.session.running)
 
     def test_hotkeys_drive_the_session_and_overlay(self):
-        self.journal.set_live_consent('aion2', 1, '2026-12-07')
+        self.journal.set_live_consent('aion2', 2, '2026-12-07')
         self.panel.start_button.click()
+        self.assertTrue(self.panel.session.auto)
+        self.panel.session.set_auto(False)
         with patch.object(self.panel.session, 'translate_now') as translate:
             self.panel.hotkeys.triggered.emit('translate')
         translate.assert_called_once()
@@ -462,6 +485,8 @@ class TestLivePanel(unittest.TestCase):
         self.assertIsNone(self.panel.session.last_result)
         self.assertIn('Ctrl+Alt+R', self.panel.status.text())
         self.assertIsNone(self.journal.live_region('other'))
+        self.journal.set_live_consent('aion2', 2, '2026-12-07')
+        self.panel.start_live()
         with patch('lorelens.live_panel.pick_screen_region', return_value=('screen-2', (0.2, 0.6, 0.8, 0.7))),                 patch.object(self.panel.window(), 'showMinimized') as minimized:
             self.panel.hotkeys.triggered.emit('region')
             QTest.qWait(20)
@@ -488,7 +513,7 @@ class TestLivePanel(unittest.TestCase):
         self.assertEqual(dialog.bindings(), DEFAULT_HOTKEYS)
         dialog.check()
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
-        self.journal.set_live_consent('aion2', 1, '2026-12-07')
+        self.journal.set_live_consent('aion2', 2, '2026-12-07')
         self.panel.start_button.click()
         changed = dict(DEFAULT_HOTKEYS, translate='Ctrl+Alt+F9')
         self.panel.save_hotkeys(changed)

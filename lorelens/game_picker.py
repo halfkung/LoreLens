@@ -10,10 +10,12 @@ class GamePicker(QDialog):
         self.setWindowTitle('เลือกเกม')
         self.resize(465, 345)
         self.selected_name = ''
+        self.selected_installed = False
+        self.installed_games = find_installed_games()
         layout = QVBoxLayout(self)
         self.games = QListWidget()
         self.games.setAccessibleName('เกมที่ติดตั้งในเครื่อง')
-        for game in find_installed_games():
+        for game in self.installed_games:
             item = QListWidgetItem(f'{game.name}  ·  {game.launcher}')
             item.setData(Qt.ItemDataRole.UserRole, game.name)
             self.games.addItem(item)
@@ -39,6 +41,7 @@ class GamePicker(QDialog):
         item = self.games.currentItem()
         if item is not None:
             self.selected_name = item.data(Qt.ItemDataRole.UserRole)
+            self.selected_installed = True
             self.accept()
 
     def use_custom_name(self):

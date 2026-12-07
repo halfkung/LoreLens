@@ -1,7 +1,6 @@
 """Pick the subtitle area on screen, Snipping Tool style.
 
-Each screen is captured once and shown dimmed and frozen, so the user can pause the game on a subtitle and drag
-a rectangle around it. The capture stays in memory and is discarded when the picker closes.
+The selector is transparent to let the user see the live desktop. It never reads screen pixels.
 """
 from PySide6.QtCore import QEventLoop, QRect, Qt
 from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QPen
@@ -22,23 +21,24 @@ def region_from_selection(rect, size):
 
 
 class _PickerWindow(QWidget):
-    def __init__(self, screen, pixmap, finish):
+    def __init__(self, screen, finish):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                          | Qt.WindowType.Tool)
         self.screen_ref = screen
-        self.pixmap = pixmap
         self.finish = finish
         self.origin = None
         self.selection = QRect()
         self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setScreen(screen)
         self.setGeometry(screen.geometry())
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.drawPixmap(self.rect(), self.pixmap)
-        shade = QColor(0, 0, 0, 140)
+        # Nonzero alpha gives the transparent selection window a mouse hit area on Windows.
+        painter.fillRect(self.rect(), QColor(0, 0, 0, 1))
+        shade = QColor(0, 0, 0, 100)
         if self.selection.isNull():
             painter.fillRect(self.rect(), shade)
         else:
@@ -87,6 +87,10 @@ class _PickerWindow(QWidget):
         if event.key() == Qt.Key.Key_Escape:
             self.finish(None, None)
 
+    def closeEvent(self, event):
+        self.finish(None, None)
+        super().closeEvent(event)
+
 
 def pick_screen_region():
     """Returns (screen name, fractions of that screen) or None if the user cancelled."""
@@ -100,15 +104,17 @@ def pick_screen_region():
         loop.quit()
 
     for screen in QGuiApplication.screens():
-        window = _PickerWindow(screen, screen.grabWindow(0), finish)
+        window = _PickerWindow(screen, finish)
         windows.append(window)
+    for window in windows:
         window.showFullScreen()
     cursor_screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
     for window in windows:
         if window.screen_ref is cursor_screen:
             window.activateWindow()
             window.setFocus()
-    loop.exec()
+    if not chosen:
+        loop.exec()
     for window in windows:
         window.close()
         window.deleteLater()

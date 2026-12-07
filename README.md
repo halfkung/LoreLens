@@ -2,12 +2,12 @@
 Personal Windows desktop project for AION 2. See [milestone status](docs/STATUS.md) for verification and open issues.
 
 ## What works
-- **แปลสด** (live, main feature): pick the subtitle area on screen once per game, press **เริ่มแปลสด**, then translate while playing with a hotkey (`Ctrl+Alt+T`) or turn on automatic mode (`Ctrl+Alt+A`) to translate whenever the subtitle changes. The Thai caption floats above the original subtitle in a separate click-through window; `Ctrl+Alt+H` hides it. The first start for each game shows the game's policy links and account risk and needs your confirmation. See **แปลสดระหว่างเล่น** below.
+- **แปลสด** shows Thai captions in a separate click-through window while the selected game is in front. Set up the game once, then use **รอเกมและแปลอัตโนมัติ** before starting a cutscene. See **แปลสดระหว่างเล่น** below.
 - Import a user-saved PNG/JPEG/WebP screenshot or paste text. Translation uses local Ollama with the Gemma vision model.
 - **เลือกบริเวณซับ** once per game. LoreLens remembers the area as a fraction of the image and crops later screenshots of that game automatically, so menus and HUD text stay out of the request. **ใช้ภาพเต็ม** clears it.
 - **คลังข้อมูลเกม** lists recommended sources for the game plus URLs you add. Tick sources, confirm you may read them, and press **อ่านและสรุปที่เลือก**: the local model writes short world-lore notes with the source and date. Approve the notes you trust; approved relevant notes are retrieved locally for translation. **เสนอคำศัพท์จากโน้ต** suggests in-world names found word-for-word in the notes, and you choose which to add to the glossary. **ค้นหาข้อมูลเกมให้** looks the game up on English Wikipedia by its name (article pages only, as Wikipedia's robots.txt allows), adds the page to the game's sources and drafts notes from it; LoreLens offers this once when you add a new game. Reading uses no paid service: pages come from public sites and the summary runs on the local model. Drafts can still contain story spoilers, so approve only what you want used. Each game has its own sources, notes, glossary and settings inside the one local database.
 - If a new screenshot shows the same subtitle as the last one, the previous translation is shown again without calling the model.
-- **Add game** lists installed games from Steam and Epic on Windows. Select one to use its profile, or choose **Add by name** for games that the list did not find.
+- **เลือกเกม…** lists installed games from Steam and Epic on Windows. LoreLens waits for a choice when no startup game was set or a saved game disappears from the installed list. **เพิ่มด้วยชื่อ…** lets you use an unlisted game or reopen its saved library for screenshot translation.
 - The last 3 successfully translated lines are sent as context so the model can tell who "he" or "her" refers to. They stay in memory only and are cleared by **เริ่มฉากใหม่**, switching games or closing the app. LoreLens does not save dialogue history or story progress; other game context comes from the glossary and approved notes in the game library.
 - Editable source transcription and Thai translation. Correct a misread source and translate it again.
 - **ลองซับบนภาพ** plays saved frames in order with the Thai caption above the original subtitle and reports how many captions arrived in time.
@@ -19,30 +19,29 @@ Personal Windows desktop project for AION 2. See [milestone status](docs/STATUS.
 เมนูด้านซ้ายมี 3 หน้า: **แปลสด**, **แปลภาพและข้อความ** และ **คลังข้อมูลเกม** เกมที่เล่น โมเดล และสถานะ Ollama อยู่ใต้เมนู
 
 1. ตั้งเกมเป็นโหมด **Borderless** หรือ **Windowed** ซับไทยจะลอยทับเกมโหมด Fullscreen แบบเต็มจอจริงไม่ได้ และภาพที่จับอาจเป็นสีดำ (ดู **ถ้าเกมเข้าคัตซีนทันที** ด้านล่าง)
-2. ในหน้า **แปลสด** ขั้นที่ 1 เลือกบริเวณซับได้สองแบบ แอปจำบริเวณแยกตามเกม
-   - **เลือกบนจอ** เปิดเกมให้มีซับขึ้นก่อน หน้าต่าง LoreLens จะย่อลง จอจะหยุดภาพไว้ ให้ลากกรอบรอบซับให้กว้างพอสำหรับบรรทัดที่ยาวที่สุด
-   - **ซับกลางล่างจอ** ใช้แถบกลางล่างของจอหลักได้ทันทีโดยไม่ต้องเปิดเกม เหมาะกับเกมส่วนใหญ่
-3. กด **เริ่มแปลสด** ครั้งแรกของแต่ละเกมจะขึ้นหน้าต่างยืนยัน อ่านนโยบายของเกมแล้วติ๊กยอมรับความเสี่ยง ยกเลิกการยืนยันได้ในขั้นที่ 2
-4. ระหว่างเล่น:
+2. ในหน้า **แปลสด** เลือกเกมแล้วกด **เตรียมแปลก่อนเล่น** เพื่ออ่านนโยบายและยืนยันความเสี่ยงสำหรับเกมนั้น จากนั้นเลือก **ซับกลางล่างจอ**, **ข้อความกลางจอ** หรือ **เลือกบนจอ** เพื่อลากกรอบโปร่งใสรอบบริเวณซับ แอปจำกรอบแยกตามเกม
+3. เปิดเกมหนึ่งครั้งเพื่อกด **เลือกหน้าต่างเกม** และยืนยันหน้าต่างที่ต้องการ หลังตั้งค่าครบ กด **รอเกมและแปลอัตโนมัติ** แล้วกลับเข้าเกม แอปจะพักเมื่อสลับออกจากหน้าต่างเกม และหยุดเมื่อเกมปิด
+4. ใช้ปุ่มลัดระหว่างเล่น
    - `Ctrl+Alt+T` แปลซับตอนนี้
    - `Ctrl+Alt+A` เปิด/ปิดแปลอัตโนมัติ (แปลเมื่อซับเปลี่ยน รอให้ซับที่พิมพ์ทีละตัวขึ้นครบก่อน และซ่อนซับไทยเมื่อซับหายไป)
    - `Ctrl+Alt+H` ซ่อน/แสดงซับไทย
    - `Ctrl+Alt+R` เลือกบริเวณซับใหม่โดยไม่ต้องสลับไปหน้าต่าง LoreLens
-   กด **ตั้งปุ่มลัด** เพื่อเปลี่ยน ปุ่มลัดทำงานเฉพาะตอนเปิดแปลสด
+   กด **ตั้งปุ่มลัด** เพื่อเปลี่ยน ปุ่มลัดทำงานเมื่อหน้าต่างเกมอยู่ด้านหน้าและการแปลสดทำงาน
 5. ปรับขนาดตัวอักษรหรือกด **ลากย้ายตำแหน่ง** เพื่อวางซับไทยที่อื่น อย่าวางหน้าต่าง LoreLens ทับบริเวณซับ
 
 ### แถบลัดบนจอเกม
 
-ในหน้า **แปลสด** ขั้นที่ 4 เปิดเกมไว้แล้วกด **เลือกหน้าต่างเกม** ครั้งเดียว ต่อไปเมื่อเกมนั้นอยู่หน้าจอ LoreLens จะสลับไปที่เกมนั้นและแสดงแถบเล็กๆ จางๆ ด้านบนกลางจอ
+แถบลัดขึ้นเมื่อเกมที่จดจำและยืนยันไว้ขึ้นด้านหน้า
 - **ลากแปล** ลากกรอบรอบซับหรือข้อความบนจอ แล้วแปลทันที แอปจำบริเวณนี้ไว้ใช้ต่อ และคืนโฟกัสให้เกม
 - **แปลซับ** แปลบริเวณที่จำไว้หนึ่งครั้ง · **อัตโนมัติ** แปลเมื่อซับเปลี่ยน
+- **กลางจอ** และ **ซับล่าง** สลับตำแหน่งที่จะอ่าน · **พัก** / **แปลต่อ** ควบคุมการจับภาพ · **หยุด** จบแปลสด
 - ลากที่ ⠿ เพื่อย้ายแถบ แอปจำตำแหน่งไว้ · กด × เพื่อปิด แถบจะขึ้นอีกเมื่อเปิดเกมรอบหน้า หรือกด **แสดงแถบ** ในการ์ด **ระหว่างเล่น** · ปิดทั้งหมดได้ที่ช่อง **แถบลัดบนจอเกม**
 
-กดปุ่มบนแถบแล้วเกมยังเป็นหน้าต่างที่ใช้งานอยู่ แถบไม่ติดในภาพที่แอปจับไปแปล ครั้งแรกของแต่ละเกมยังต้องยืนยันความเสี่ยง LoreLens จะเด้งขึ้นมาถามเฉพาะตอนนั้น การรู้ว่าเกมอยู่หน้าจอใช้แค่ชื่อไฟล์โปรแกรมของหน้าต่างที่อยู่หน้าสุด ไม่เปิดหรืออ่านอะไรในตัวเกม
+กดปุ่มบนแถบแล้วเกมยังเป็นหน้าต่างที่ใช้งานอยู่ แถบถูกตั้งให้แยกออกจากภาพที่แอปจับไปแปล การตรวจว่าเกมอยู่หน้าจอใช้ชื่อไฟล์โปรแกรมของหน้าต่างที่อยู่หน้าสุด
 
 ### ถ้าเกมเข้าคัตซีนทันที
 
-- ก่อนเปิดเกม กด **ซับกลางล่างจอ** แล้ว **เริ่มแปลสด** ไว้ก่อน ถ้าซับจริงอยู่ที่อื่น กด `Ctrl+Alt+R` ระหว่างคัตซีนแล้วลากกรอบใหม่
+- สำหรับเกมที่จดจำหน้าต่างไว้แล้ว ให้เลือก **ข้อความกลางจอ** สำหรับการ์ดเปิดเรื่องแบบ AION 2 แล้วกด **รอเกมและแปลอัตโนมัติ** ก่อนเปิดเกม เมื่อซับย้ายลงด้านล่าง กด **ซับล่าง** บนแถบลัด หรือกด `Ctrl+Alt+R` เพื่อลากกรอบใหม่
 - ถ้าเกมเปิดมาเป็น Fullscreen ลองกด `Alt+Enter` เกมหลายเกมจะสลับเป็นหน้าต่าง แล้วตั้ง Borderless ในตัวเลือกกราฟิกของเกมครั้งเดียว เกมจะจำค่าไว้ หรือดูคัตซีนรอบแรกไปก่อน แล้วตั้งค่าหลังจบฉาก
 
 LoreLens อ่านเฉพาะพิกเซลในบริเวณที่เลือกด้วยการจับภาพหน้าจอแบบเดียวกับการแชร์จอ ไม่แตะ process หน่วยความจำ ไฟล์ หรือเครือข่ายของเกม ไม่กดปุ่มแทนผู้เล่น ภาพที่จับอยู่ในหน่วยความจำเท่านั้น ซับไทยถูกตั้งให้ไม่ติดในการจับภาพหน้าจอ เพื่อไม่ให้แอปอ่านซับของตัวเองกลับไปแปล จึงไม่ปรากฏในคลิปหรือสตรีมด้วย ระหว่างแปลสด แอปขอให้ Ollama เก็บโมเดลไว้ในหน่วยความจำของการ์ดจอ เพื่อไม่ให้ซับแรกหลังเงียบนานช้า

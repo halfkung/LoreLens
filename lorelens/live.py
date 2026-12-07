@@ -121,6 +121,7 @@ class LiveSession(QObject):
     busy = Signal(bool)
     auto_changed = Signal(bool)
     running_changed = Signal(bool)
+    paused_changed = Signal(bool)
 
     tick_ms = 400
     max_wait_ms = 1200
@@ -131,14 +132,16 @@ class LiveSession(QObject):
     error_limit = 3
     dark_ticks_hint = 10
 
-    def __init__(self, grab, make_job, warm=None, parent=None):
+    def __init__(self, grab, make_job, warm=None, parent=None, *, can_capture=lambda: True):
         super().__init__(parent)
         self.grab = grab
         self.make_job = make_job
         self.warm = warm
+        self.can_capture = can_capture
         self.recent = RecentLines()
         self.running = False
         self.auto = False
+        self.paused = False
         self.generation = 0
         self.worker = None
         self.warmer = None
@@ -164,12 +167,14 @@ class LiveSession(QObject):
     def active(self):
         return self.worker is not None or self.warmer is not None
 
-    def start(self):
+    def start(self, *, paused=False):
         if self.running:
             return
         self.running = True
+        self.paused = paused
         self.generation += 1
         self.reset()
+        self.recent.clear()
         self.running_changed.emit(True)
         self.status.emit('แปลสดพร้อมใช้ · กดปุ่มลัดเพื่อแปลซับ หรือเปิดแปลอัตโนมัติ')
         if self.warm is not None:
@@ -180,6 +185,7 @@ class LiveSession(QObject):
         if not self.running:
             return
         self.running = False
+        self.paused = False
         self.generation += 1
         self.timer.stop()
         self.warm_timer.stop()
@@ -200,7 +206,8 @@ class LiveSession(QObject):
         self.candidate = None
         if enabled:
             self.errors = 0
-            self.timer.start(self.tick_ms)
+            if not self.paused:
+                self.timer.start(self.tick_ms)
             self.status.emit('แปลอัตโนมัติเมื่อซับเปลี่ยน')
         else:
             self.timer.stop()
@@ -210,14 +217,24 @@ class LiveSession(QObject):
 
     def new_scene(self):
         self.recent.clear()
+        self.area_changed()
 
     def area_changed(self):
         # A new subtitle area: compare and reuse nothing from the old one.
-        self.reference = None
-        self.candidate = None
-        self.pending = None
-        self.last_result = None
-        self.last_fingerprint = None
+        self.generation += 1
+        self.reset()
+        self.cleared.emit()
+
+    def set_paused(self, paused):
+        if not self.running or self.paused == paused:
+            return
+        self.paused = paused
+        self.area_changed()
+        if paused:
+            self.timer.stop()
+        elif self.auto:
+            self.timer.start(self.tick_ms)
+        self.paused_changed.emit(paused)
 
     def keep_warm(self):
         if not self.running or self.warm is None or self.warmer is not None:
@@ -250,17 +267,22 @@ class LiveSession(QObject):
 
     def translate_now(self):
         """Hotkey: translate the area once. The same subtitle again reuses the result without the model."""
-        if not self.running:
+        if not self.running or self.paused or not self.can_capture():
             return
         image = self.capture()
         if image is None:
             return
         if looks_black(image):
+            self.area_changed()
             self.status.emit('บริเวณซับเป็นสีดำทั้งหมด ถ้าเกมอยู่ในโหมด Fullscreen ให้เปลี่ยนเป็น Borderless')
             return
         data = render_screenshot(image)
         fingerprint = caption_fingerprint(data)
-        self.reference = caption_mask(image)
+        mask = caption_mask(image)
+        if caption_changed(self.reference, mask):
+            self.generation += 1
+            self.pending = None
+        self.reference = mask
         self.candidate = None
         if self.last_result is not None and same_caption(fingerprint, self.last_fingerprint):
             self.shown.emit(self.last_result, 0.0, True)
@@ -272,7 +294,7 @@ class LiveSession(QObject):
         self.submit(data, fingerprint)
 
     def tick(self):
-        if not (self.running and self.auto):
+        if not (self.running and self.auto) or self.paused or not self.can_capture():
             return
         image = self.capture()
         if image is None:
@@ -308,18 +330,21 @@ class LiveSession(QObject):
             # The subtitle disappeared: hide the Thai caption without asking the model.
             self.reference = mask
             self.candidate = None
+            self.generation += 1
+            self.pending = None
             self.last_result = None
             self.last_fingerprint = None
             self.shown_source = None
             self.cleared.emit()
             return
-        if self.worker is not None:
-            self.pending = image
-            return
-        if (now - self.last_request) * 1000 < self.gap_ms:
+        if self.worker is None and (now - self.last_request) * 1000 < self.gap_ms:
             return
         self.reference = mask
         self.candidate = None
+        self.generation += 1
+        if self.worker is not None:
+            self.pending = image
+            return
         data = render_screenshot(image)
         self.submit(data, caption_fingerprint(data))
 
@@ -340,7 +365,7 @@ class LiveSession(QObject):
         self.worker.start()
 
     def finish(self, result, started, fingerprint, generation):
-        if generation != self.generation:
+        if generation != self.generation or self.paused or not self.can_capture():
             return
         self.errors = 0
         seconds = time.monotonic() - started
@@ -376,8 +401,8 @@ class LiveSession(QObject):
         self.worker.deleteLater()
         self.worker = None
         self.busy.emit(False)
-        if self.running and self.pending is not None:
-            image, self.pending = self.pending, None
+        image, self.pending = self.pending, None
+        if self.running and not self.paused and self.can_capture() and image is not None and self.candidate is None:
             self.reference = caption_mask(image)
             self.candidate = None
             data = render_screenshot(image)

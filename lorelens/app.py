@@ -3,7 +3,8 @@ import sqlite3
 import sys
 import time
 from pathlib import Path
-from PySide6.QtCore import QThread, QTimer, Signal, Qt
+from uuid import uuid4
+from PySide6.QtCore import QEvent, QSignalBlocker, QThread, QTimer, Signal, Qt
 from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
@@ -17,6 +18,7 @@ from .core import (
     same_caption,
 )
 from .crop import CropDialog
+from .discovery import find_installed_games, game_name
 from .game_picker import GamePicker
 from .library_panel import LibraryPanel
 from .game_watch import GameWatcher
@@ -29,6 +31,7 @@ from .task import BackgroundTask
 
 
 WIDE_CONTENT = 880  # content width (px) below which page columns stack vertically
+CHOOSE_GAME_HINT = 'เลือกเกมที่ติดตั้งไว้ หรือเพิ่มด้วยชื่อเพื่อแปลภาพและบทพูดของเกมอื่น'
 
 
 class GlossaryDialog(QDialog):
@@ -131,8 +134,8 @@ class Window(QWidget):
         self.setMinimumSize(740, 600)
         self.resize(1160, 780)
         self.tracks_screen = False
-        self.profile = load_profile()
-        self.setWindowTitle(f'LoreLens · {self.profile["name"]}')
+        self.profile = None
+        self.setWindowTitle('LoreLens')
         self.image = None
         self.image_name = ''
         self.worker = None
@@ -180,14 +183,15 @@ class Window(QWidget):
         side.addWidget(self.side_label('เกมที่เล่น'))
         self.game = QComboBox()
         self.game.setAccessibleName('เกมที่เล่น')
-        self.profiles = {self.profile['id']: self.profile}
-        self.game.addItem(self.profile['name'], self.profile['id'])
+        default_profile = load_profile()
+        self.profiles = {default_profile['id']: default_profile}
+        self.manual_games = {name.removeprefix('manual_game:') for name, value in preferences.items()
+                             if name.startswith('manual_game:') and value == '1'}
         side.addWidget(self.game)
-        self.add_game = QPushButton('+ เพิ่มเกม')
+        self.add_game = QPushButton('เลือกเกม…')
         self.add_game.setObjectName('link')
         self.add_game.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_game.clicked.connect(self.create_game)
-        self.add_game.setEnabled(self.journal is not None)
         side.addWidget(self.add_game)
         if self.journal is not None:
             for identifier, name in self.journal.library.games():
@@ -224,6 +228,7 @@ class Window(QWidget):
         root.addWidget(self.pages, 1)
 
         self.live_page = LivePanel(self.journal, self.model.currentText, self.current_glossary_profile, self)
+        self.live_page.settings_requested.connect(self.open_settings)
         self.live_page.state.connect(self.show_live_state)
         self.watcher = GameWatcher(self)
         self.watcher.entered.connect(self.game_in_front)
@@ -329,18 +334,33 @@ class Window(QWidget):
         self.transcript.textChanged.connect(self.update_retranslate)
         self.library_page = LibraryPanel(self.journal, self.model.currentText, self)
         self.add_page(self.library_page, 'คลังข้อมูลเกม')
-        self.library_page.set_game(self.profile['id'], self.profile['name'], self.profile)
-        self.live_page.set_game(self.profile['id'], self.profile['name'], self.profile)
+        empty = QWidget()
+        empty.setObjectName('page')
+        empty_layout = QVBoxLayout(empty)
+        empty_layout.setContentsMargins(28, 24, 28, 24)
+        empty_layout.addStretch()
+        empty_card, empty_content = card('ยังไม่ได้เลือกเกม')
+        empty_card.setMaximumWidth(510)
+        self.empty_hint = QLabel(CHOOSE_GAME_HINT)
+        self.empty_hint.setObjectName('muted')
+        self.empty_hint.setWordWrap(True)
+        empty_content.addWidget(self.empty_hint)
+        self.empty_choose = QPushButton('เลือกเกม…')
+        self.empty_choose.setObjectName('primary')
+        self.empty_choose.clicked.connect(self.create_game)
+        empty_content.addWidget(self.empty_choose, 0, Qt.AlignmentFlag.AlignLeft)
+        empty_layout.addWidget(empty_card, 0, Qt.AlignmentFlag.AlignHCenter)
+        empty_layout.addStretch()
+        self.empty_index = self.pages.addWidget(empty)
+        self.library_page.set_game(None, '')
         self.library_page.busy.connect(self.update_game_actions)
         self.game.currentIndexChanged.connect(self.select_game)
         self.model.currentIndexChanged.connect(lambda: self.live_page.refresh())
-        self.load_region()
-        startup_game = self.game.findData(preferences.get('game', 'aion2'))
-        if startup_game > 0:
-            self.game.setCurrentIndex(startup_game)
+        self.refresh_game_choices(find_installed_games(), preferences.get('game', ''))
         QShortcut(QKeySequence('Ctrl+O'), self.translator, activated=self.choose.click)
         QShortcut(QKeySequence('Ctrl+Return'), self.translator, activated=self.go.click)
-        self.show_page(0)
+        self.show_page(self.nav.checkedId() if self.nav.checkedId() >= 0 else 0)
+        self.update_game_actions()
         self.update_image_actions()
         self.load_game_executables()
         self.watcher.start()
@@ -371,7 +391,7 @@ class Window(QWidget):
         self.nav_area.addWidget(button)
 
     def show_page(self, index):
-        self.pages.setCurrentIndex(index)
+        self.pages.setCurrentIndex(index if self.profile else self.empty_index)
         self.nav_buttons[index].setChecked(True)
 
     def load_game_executables(self):
@@ -383,12 +403,20 @@ class Window(QWidget):
             pass
 
     def game_in_front(self, game):
-        """A known game came to the front: switch LoreLens to it unless live mode is busy with another game."""
-        if game != self.profile['id'] and not self.live_page.session.running:
+        """Switch only when there is no other live session, pending work or draft."""
+        if self.profile is None:
+            return
+        if game != self.game.currentData():
+            self.live_page.set_game_in_front(False)
+            if (not self.game.isEnabled() or self.live_page.session.running or self.live_page.picking
+                    or QApplication.activeModalWidget() is not None
+                    or self.source.toPlainText().strip() or self.image is not None
+                    or self.library_page.note.toPlainText().strip()):
+                return
             index = self.game.findData(game)
-            if index >= 0:
+            if index > 0:
                 self.game.setCurrentIndex(index)
-        if game == self.profile['id']:
+        if game == self.game.currentData():
             self.live_page.set_game_in_front(True)
 
     def show_live_state(self, text, state):
@@ -408,6 +436,8 @@ class Window(QWidget):
         for columns in (self.live_page.columns, self.library_page.columns):
             if columns.direction() != direction:
                 columns.setDirection(direction)
+        live_margin = 28 if wide else 14
+        self.live_page.layout().setContentsMargins(live_margin, 16, live_margin, 12)
         orientation = Qt.Orientation.Horizontal if wide else Qt.Orientation.Vertical
         if self.split.orientation() != orientation:
             self.split.setOrientation(orientation)
@@ -418,6 +448,17 @@ class Window(QWidget):
             self.windowHandle().screenChanged.connect(self.schedule_screen_fit)
             self.tracks_screen = True
         self.schedule_screen_fit()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if (event.type() != QEvent.Type.ActivationChange or not hasattr(self, 'empty_index') or not self.isActiveWindow()
+                or not self.profile or self.profile['id'] in self.manual_games or not self.add_game.isEnabled()
+                or self.library_page.note.toPlainText().strip()
+                or self.source.toPlainText().strip() or self.image is not None):
+            return
+        installed = find_installed_games()
+        if not any(game.name.casefold() == self.profile['name'].casefold() for game in installed):
+            self.refresh_game_choices(installed, self.profile['id'])
 
     def schedule_screen_fit(self):
         # Windows may resize a window again when the display scaling changes.
@@ -437,6 +478,8 @@ class Window(QWidget):
             self.move(x, y)
 
     def current_glossary_profile(self):
+        if self.profile is None:
+            raise ValueError('เลือกเกมก่อนเริ่มแปล')
         if self.journal is None:
             return self.profile
         return {**self.profile, 'glossary': self.journal.glossary(self.profile['id'], self.profile['glossary'])}
@@ -466,13 +509,15 @@ class Window(QWidget):
         self.update_game_actions()
 
     def open_settings(self):
-        current = {'game': self.profile['id'], 'model': self.model.currentText()}
+        current = {'game': self.game.currentData(), 'model': self.model.currentText()}
         if self.journal is not None:
             try:
                 current.update(self.journal.preferences())
             except sqlite3.Error as error:
                 QMessageBox.warning(self, 'อ่านการตั้งค่าไม่ได้', str(error))
-        dialog = SettingsDialog(self.journal, self.profiles, current, self, self.installed_models, self.ollama)
+        available = {identifier: profile for identifier, profile in self.profiles.items()
+                     if self.game.findData(identifier) > 0}
+        dialog = SettingsDialog(self.journal, available, current, self, self.installed_models, self.ollama)
         dialog.models_found.connect(self.show_installed_models)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.status.setText('บันทึกการตั้งค่าแล้ว จะใช้ตอนเปิดแอปครั้งถัดไป')
@@ -580,25 +625,52 @@ class Window(QWidget):
         }
         self.game.addItem(name, identifier)
 
+    def refresh_game_choices(self, installed, selected):
+        installed_names = {game.name.casefold() for game in installed}
+        with QSignalBlocker(self.game):
+            self.game.clear()
+            self.game.addItem('ยังไม่ได้เลือกเกม', '')
+            for identifier, profile in self.profiles.items():
+                if identifier in self.manual_games or profile['name'].casefold() in installed_names:
+                    self.game.addItem(profile['name'], identifier)
+            self.game.setCurrentIndex(max(0, self.game.findData(selected)))
+        self.select_game()
+        if self.profile is None and selected:
+            self.empty_hint.setText('ไม่พบเกมที่เลือกไว้ในเครื่อง เลือกเกมอื่น หรือเพิ่มด้วยชื่อเพื่อใช้กับภาพที่บันทึกไว้')
+
     def create_game(self):
+        if not self.add_game.isEnabled():
+            return
         picker = GamePicker(self)
         accepted = picker.exec() == QDialog.DialogCode.Accepted
-        name = picker.selected_name
+        name = game_name(picker.selected_name)
+        installed = picker.installed_games
+        manual = not picker.selected_installed
         picker.deleteLater()
         if not accepted or not name:
+            if accepted:
+                QMessageBox.warning(self, 'ชื่อเกมไม่ถูกต้อง', 'กรอกชื่อเกมยาวไม่เกิน 80 ตัวอักษร')
+            self.refresh_game_choices(installed, self.game.currentData())
             return
-        for identifier, profile in self.profiles.items():
-            if profile['name'].casefold() == name.casefold():
-                self.game.setCurrentIndex(self.game.findData(identifier))
-                return
+        identifier = next((key for key, profile in self.profiles.items()
+                           if profile['name'].casefold() == name.casefold()), None)
+        new_game = identifier is None
         try:
-            identifier = self.journal.library.add_game(name)
+            if new_game:
+                identifier = self.journal.library.add_game(name) if self.journal else uuid4().hex
+                self.add_game_profile(identifier, name)
+            if self.journal is not None and (manual or identifier in self.manual_games):
+                self.journal.save_preferences({f'manual_game:{identifier}': '1' if manual else '0'})
         except (ValueError, sqlite3.Error) as error:
             QMessageBox.warning(self, 'เพิ่มเกมไม่สำเร็จ', str(error))
             return
-        self.add_game_profile(identifier, name)
-        self.game.setCurrentIndex(self.game.findData(identifier))
-        self.offer_research(name)
+        if manual:
+            self.manual_games.add(identifier)
+        else:
+            self.manual_games.discard(identifier)
+        self.refresh_game_choices(installed, identifier)
+        if new_game and self.journal is not None and self.game.currentData() == identifier:
+            self.offer_research(name)
 
     def offer_research(self, name):
         """Ask once, right after a game is added, whether to look up its background. Nothing is read without a yes."""
@@ -616,34 +688,44 @@ class Window(QWidget):
 
     def select_game(self):
         identifier = self.game.currentData()
-        if identifier == self.profile['id']:
+        previous = self.profile['id'] if self.profile else ''
+        if identifier == previous:
             return
         if self.library_page.note.toPlainText().strip():
             answer = QMessageBox.question(self, 'เปลี่ยนเกม', 'ทิ้งโน้ตที่ยังไม่บันทึกแล้วเปลี่ยนเกมใช่ไหม?')
             if answer != QMessageBox.StandardButton.Yes:
-                self.game.blockSignals(True)
-                self.game.setCurrentIndex(self.game.findData(self.profile['id']))
-                self.game.blockSignals(False)
+                with QSignalBlocker(self.game):
+                    index = self.game.findData(previous)
+                    if index < 0:
+                        self.game.addItem(self.profile['name'], previous)
+                        index = self.game.count() - 1
+                    self.game.setCurrentIndex(index)
                 return
         self.result = None
         self.recent.clear()
         self.result_in_context = False
         self.forget_repeat()
         self.update_context_label()
-        self.profile = self.profiles[identifier]
-        self.setWindowTitle(f'LoreLens · {self.profile["name"]}')
+        self.profile = self.profiles.get(identifier)
+        name = self.profile['name'] if self.profile else ''
+        self.setWindowTitle(f'LoreLens · {name}' if name else 'LoreLens')
         self.source.clear()
         self.transcript.clear()
         self.output.clear()
         self.remove_image()
         self.load_region()
-        self.library_page.set_game(identifier, self.profile['name'], self.profile)
-        self.live_page.set_game(identifier, self.profile['name'], self.profile)
-        self.status.setText(f'พร้อมแปล {self.profile["name"]}')
+        self.library_page.set_game(identifier or None, name, self.profile)
+        self.live_page.set_game(identifier or None, name, self.profile)
+        if self.watcher.current == identifier:
+            self.live_page.set_game_in_front(True)
+        self.status.setText(f'พร้อมแปล {name}' if name else 'เลือกเกมก่อนเริ่มแปล')
+        self.empty_hint.setText(CHOOSE_GAME_HINT)
+        self.glossary.setEnabled(self.profile is not None and self.journal is not None)
+        self.show_page(max(0, self.nav.checkedId()))
 
     def load_region(self):
         self.region = None
-        if self.journal is not None:
+        if self.journal is not None and self.profile:
             try:
                 self.region = self.journal.subtitle_region(self.profile['id'])
             except sqlite3.Error:
@@ -651,7 +733,7 @@ class Window(QWidget):
 
     def save_region(self, region):
         self.region = region
-        if self.journal is None:
+        if self.journal is None or self.profile is None:
             return True
         try:
             self.journal.set_subtitle_region(self.profile['id'], region)
@@ -661,10 +743,11 @@ class Window(QWidget):
         return True
 
     def update_game_actions(self):
-        ready = self.worker is None and self.library_page.worker is None
+        ready = self.worker is None and self.library_page.worker is None and self.rehearsal_dialog is None
         self.game.setEnabled(ready)
         self.rehearsal.setEnabled(ready and self.rehearsal_dialog is None and self.model_check is None)
-        self.add_game.setEnabled(ready and self.journal is not None)
+        self.add_game.setEnabled(ready)
+        self.empty_choose.setEnabled(ready)
 
     def open_image(self):
         path, _ = QFileDialog.getOpenFileName(self, 'เปิดไฟล์ภาพ', '', 'Images (*.png *.jpg *.jpeg *.webp)')
@@ -743,6 +826,8 @@ class Window(QWidget):
         self.image_status('ล้างภาพแล้ว')
 
     def edit_glossary(self):
+        if self.profile is None or self.journal is None:
+            return
         try:
             entries = self.journal.glossary(self.profile['id'], self.profile['glossary'])
         except ValueError:
@@ -778,7 +863,7 @@ class Window(QWidget):
         self.start_translation(self.transcript.toPlainText().strip(), None)
 
     def start_translation(self, text, image):
-        if self.worker is not None or self.model_check is not None:
+        if self.profile is None or self.worker is not None or self.model_check is not None:
             return
         if not self.model.currentText():
             self.status.setText('ยังไม่มีโมเดล Gemma ที่รองรับ ติดตั้งแล้วกดตรวจอีกครั้งในหน้าตั้งค่า')
